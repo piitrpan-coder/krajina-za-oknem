@@ -531,9 +531,16 @@ body.idle #panel {
 
 @media (max-width: 680px) {
   .telemetry-pill {
+    padding: 4px 10px;
+    gap: 6px;
+  }
+  #badge-source,
+  #badge-wakelock,
+  #btn-fullscreen {
     display: none;
   }
   .tab-btn {
-    padding: 0 10px;
+    padding: 0 9px;
+    font-size: 12px;
   }
 }

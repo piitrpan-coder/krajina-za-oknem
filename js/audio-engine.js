@@ -112,22 +112,48 @@
     return buf;
   };
 
+  AudioEngine.prototype.isRunning = function () {
+    return !!(this.started && this.ctx && this.ctx.state === 'running');
+  };
+
+  AudioEngine.prototype.unlockIOSAudio = function () {
+    // Allow Web Audio even when iPhone physical mute switch is on (iOS 17+)
+    if (typeof navigator !== 'undefined' && navigator.audioSession) {
+      try {
+        navigator.audioSession.type = 'playback';
+      } catch (_) {}
+    }
+    if (!this.ctx) return;
+    try {
+      var silentBuf = this.ctx.createBuffer(1, 1, 22050);
+      var src = this.ctx.createBufferSource();
+      src.buffer = silentBuf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch (_) {}
+    if (this.ctx.state !== 'running') {
+      this.ctx.resume().catch(function () {});
+    }
+  };
+
   AudioEngine.prototype.start = function () {
     if (this.started) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(function () {});
-      }
-      return;
+      this.unlockIOSAudio();
+      return this.isRunning();
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.audioSession) {
+      try {
+        navigator.audioSession.type = 'playback';
+      } catch (_) {}
     }
 
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!AC) return false;
 
     this.ctx = new AC();
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(function () {});
-    }
     this.started = true;
+    this.unlockIOSAudio();
     var now = this.ctx.currentTime;
 
     // Master chain
@@ -182,10 +208,11 @@
     }, 50);
 
     this.nextPulseAt = now + 0.1;
-    this.nextChimeAt = now + 5;
+    this.nextChimeAt = now + 3;
     this.nextThunderAt = now + 15;
     this.nextDropAt = now + 0.2;
     this.update(this.state);
+    return this.isRunning();
   };
 
   AudioEngine.prototype.initDecks = function () {
@@ -344,20 +371,20 @@
   };
 
   AudioEngine.prototype.triggerRailBeat = function (time, kmh) {
-    var gainVal = 0.08 * Math.min(1, kmh / 40);
+    var gainVal = 0.11 * Math.min(1, kmh / 40);
     var osc = this.ctx.createOscillator();
     var lp = this.ctx.createBiquadFilter();
     var g = this.ctx.createGain();
 
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(55, time);
-    osc.frequency.exponentialRampToValueAtTime(40, time + 0.11);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(75, time);
+    osc.frequency.exponentialRampToValueAtTime(42, time + 0.11);
 
     lp.type = 'lowpass';
-    lp.frequency.value = 200;
+    lp.frequency.value = 260;
 
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(gainVal, time + 0.012);
+    g.gain.linearRampToValueAtTime(gainVal, time + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
 
     osc.connect(lp);
@@ -375,7 +402,7 @@
     osc.frequency.value = semiToHz(semi);
 
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(0.032, time + 0.08);
+    g.gain.linearRampToValueAtTime(0.052, time + 0.08);
     g.gain.exponentialRampToValueAtTime(0.0001, time + 3.0);
 
     osc.connect(g);
@@ -517,16 +544,16 @@
       }
     }
 
-    // Voice presence by speed (voices 0-1 always softly audible)
+    // Voice presence by speed (voices 0-2 softly audible so phone speakers hear warm harmony)
     for (var vi = 0; vi < this.padVoices.length; vi++) {
-      var active = vi < 2 || vNorm > vi / 6;
-      var vg = vi < 2 ? 0.18 : (active ? clamp((vNorm - vi / 6) * 2.5, 0, 0.16) : 0);
+      var active = vi < 3 || vNorm > vi / 6;
+      var vg = vi < 3 ? 0.22 : (active ? clamp((vNorm - vi / 6) * 2.5, 0, 0.20) : 0);
       this.padVoices[vi].gain.gain.setTargetAtTime(vg, now, 0.8);
     }
 
-    this.padMasterGain.gain.setTargetAtTime(0.04 + 0.12 * vNorm, now, 0.6);
+    this.padMasterGain.gain.setTargetAtTime(0.08 + 0.16 * vNorm, now, 0.6);
 
-    var cutoff = 180 + Math.pow(vNorm, 1.5) * 2400;
+    var cutoff = 280 + Math.pow(vNorm, 1.35) * 2500;
     this.padFilter.frequency.setTargetAtTime(cutoff, now, 0.6);
     this.lfoGain.gain.setTargetAtTime(cutoff * 0.15, now, 0.6);
 

@@ -384,15 +384,24 @@
     return rgbStr(col);
   };
 
+  Visualizer.prototype.pxPerMeter = function () {
+    return Math.max(24, Math.min(this.w, this.h) * 0.034);
+  };
+
+  Visualizer.prototype.isPortrait = function () {
+    return this.h > this.w * 1.05;
+  };
+
   Visualizer.prototype.drawDistantHorizon = function (ctx, state, sky, fogAmount) {
     var W = this.w;
     var H = this.h;
+    var portrait = this.isPortrait();
     var isIceland = state.route && state.route.region === 'is';
-    var pxPerM = Math.max(24, W * 0.025);
+    var pxPerM = this.pxPerMeter();
     var offPx = state.odometerM * pxPerM * 0.01;
     var seed = routeSeed(state.routeId) + 17;
-    var baseY = H * 0.62;
-    var amp = H * (isIceland ? 0.15 : 0.08);
+    var baseY = H * (portrait ? 0.50 : 0.62);
+    var amp = H * (isIceland ? (portrait ? 0.13 : 0.15) : (portrait ? 0.075 : 0.08));
     var freq = isIceland ? 0.0036 : 0.0022;
 
     var dayCol = isIceland ? [64, 72, 84] : [58, 72, 82];
@@ -443,12 +452,13 @@
   Visualizer.prototype.drawMidHills = function (ctx, state, sky, fogAmount) {
     var W = this.w;
     var H = this.h;
+    var portrait = this.isPortrait();
     var isIceland = state.route && state.route.region === 'is';
-    var pxPerM = Math.max(24, W * 0.025);
+    var pxPerM = this.pxPerMeter();
     var offPx = state.odometerM * pxPerM * 0.05;
     var seed = routeSeed(state.routeId) + 53;
-    var baseY = H * 0.69;
-    var amp = H * (isIceland ? 0.07 : 0.09);
+    var baseY = H * (portrait ? 0.58 : 0.69);
+    var amp = H * (isIceland ? 0.07 : (portrait ? 0.075 : 0.09));
 
     var dayCol = isIceland ? [56, 62, 52] : [42, 58, 44];
     ctx.fillStyle = this.layerColor(dayCol, sky, 0.32, fogAmount);
@@ -514,11 +524,12 @@
   Visualizer.prototype.drawMidground = function (ctx, state, audio, sky, fogAmount) {
     var W = this.w;
     var H = this.h;
+    var portrait = this.isPortrait();
     var isIceland = state.route && state.route.region === 'is';
-    var pxPerM = Math.max(24, W * 0.025);
+    var pxPerM = this.pxPerMeter();
     var offPx = state.odometerM * pxPerM * 0.25;
     var seed = routeSeed(state.routeId) + 101;
-    var horizonY = H * 0.72;
+    var horizonY = H * (portrait ? 0.63 : 0.72);
 
     // Ground & fields base
     var groundCol = isIceland ? [48, 52, 42] : [45, 58, 38];
@@ -631,10 +642,11 @@
   Visualizer.prototype.drawEmbankment = function (ctx, state, sky, fogAmount) {
     var W = this.w;
     var H = this.h;
-    var pxPerM = Math.max(24, W * 0.025);
+    var portrait = this.isPortrait();
+    var pxPerM = this.pxPerMeter();
     var offPx = state.odometerM * pxPerM * 1.0;
     var seed = routeSeed(state.routeId) + 307;
-    var bankY = H * 0.81;
+    var bankY = H * (portrait ? 0.77 : 0.81);
 
     ctx.fillStyle = this.layerColor([26, 30, 24], sky, 0.05, fogAmount);
     ctx.fillRect(0, bankY, W, H - bankY);
@@ -663,7 +675,7 @@
   Visualizer.prototype.drawCatenary = function (ctx, state, sky) {
     var W = this.w;
     var H = this.h;
-    var pxPerM = Math.max(24, W * 0.025);
+    var pxPerM = this.pxPerMeter();
     var parallax = 2.2;
     var offPx = state.odometerM * pxPerM * parallax;
     var hasCatenary = !state.route || state.route.catenary;
@@ -1069,28 +1081,48 @@
     }
     ctx.stroke();
 
-    var pad = Math.max(18, W * 0.025);
+    var pad = Math.max(12, Math.min(22, W * 0.025));
     var topY = 70;
     var statusH = 34;
-    var mapW = W * 0.56 - pad * 1.5;
-    var mapH = H - topY - statusH - pad;
-    var rightX = pad + mapW + pad;
-    var rightW = W - rightX - pad;
+    var availH = H - topY - statusH - pad;
 
-    // 1. Route vector map (left ~58%)
-    this.drawRadarMap(ctx, state, pad, topY, mapW, mapH, pri, dim, mono);
+    if (W < 680 || this.isPortrait()) {
+      // Portrait / narrow mobile: clean vertical stack across full width
+      var boxW = W - pad * 2;
+      var gap = 10;
+      var mapH = Math.max(130, availH * 0.35);
+      var sunH = Math.max(92, availH * 0.20);
+      var speedH = Math.max(115, availH * 0.25);
+      var specH = Math.max(70, availH - mapH - sunH - speedH - gap * 3);
 
-    // 2. Right panels: Sun curve, Speed/Sway graphs, Spectrogram
-    var panelGap = 12;
-    var sunH = Math.max(96, mapH * 0.28);
-    var speedH = Math.max(115, mapH * 0.36);
-    var specH = Math.max(76, mapH - sunH - speedH - panelGap * 2);
+      var y1 = topY;
+      var y2 = y1 + mapH + gap;
+      var y3 = y2 + sunH + gap;
+      var y4 = y3 + speedH + gap;
 
-    this.drawRadarSun(ctx, state, rightX, topY, rightW, sunH, pri, dim, mono);
-    this.drawRadarSpeed(ctx, state, rightX, topY + sunH + panelGap, rightW, speedH, pri, dim, mono);
-    this.drawRadarSpectrogram(ctx, audio, rightX, topY + sunH + speedH + panelGap * 2, rightW, specH, pri, dim, mono);
+      this.drawRadarMap(ctx, state, pad, y1, boxW, mapH, pri, dim, mono);
+      this.drawRadarSun(ctx, state, pad, y2, boxW, sunH, pri, dim, mono);
+      this.drawRadarSpeed(ctx, state, pad, y3, boxW, speedH, pri, dim, mono);
+      this.drawRadarSpectrogram(ctx, audio, pad, y4, boxW, specH, pri, dim, mono);
+    } else {
+      // Landscape: route map on left (~56%), telemetry stack on right
+      var mapW = W * 0.56 - pad * 1.5;
+      var rightX = pad + mapW + pad;
+      var rightW = W - rightX - pad;
 
-    // 3. Bottom status bar
+      this.drawRadarMap(ctx, state, pad, topY, mapW, availH, pri, dim, mono);
+
+      var panelGap = 12;
+      var sunH2 = Math.max(96, availH * 0.28);
+      var speedH2 = Math.max(115, availH * 0.36);
+      var specH2 = Math.max(76, availH - sunH2 - speedH2 - panelGap * 2);
+
+      this.drawRadarSun(ctx, state, rightX, topY, rightW, sunH2, pri, dim, mono);
+      this.drawRadarSpeed(ctx, state, rightX, topY + sunH2 + panelGap, rightW, speedH2, pri, dim, mono);
+      this.drawRadarSpectrogram(ctx, audio, rightX, topY + sunH2 + speedH2 + panelGap * 2, rightW, specH2, pri, dim, mono);
+    }
+
+    // Bottom status bar
     this.drawRadarStatus(ctx, state, pad, H - statusH + 4, W - pad * 2, pri, dim, mono);
   };
 
@@ -1464,9 +1496,9 @@
       ' · ' + wLabel.toUpperCase() + ' ' + temp + ' · VÍTR ' + wind + tunnelPart;
 
     ctx.fillStyle = pri;
-    ctx.font = '11px ' + mono;
+    ctx.font = (w < 460 ? '10px ' : '11px ') + mono;
     ctx.textAlign = 'left';
-    ctx.fillText(line, x, y + 14);
+    ctx.fillText(line, x, y + 14, w);
   };
 
   Visualizer.prototype.render = function (state, audio, dt) {

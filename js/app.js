@@ -145,18 +145,27 @@
       }
     });
 
-    // Gesture unlock (Audio + WakeLock + DeviceMotion)
+    // On narrow mobile screens, start with panel collapsed so the full window/radar is visible
+    if (window.innerWidth < 720) {
+      panel.classList.add('collapsed');
+      btnPanel.classList.remove('active');
+    }
+
+    // Gesture unlock (Audio + WakeLock + DeviceMotion) — iOS Safari requires click/touchend
     var gestureDone = false;
+    function syncTapHint() {
+      tapHint.classList.toggle('hidden', audio.isRunning());
+    }
+
     function unlockByGesture() {
+      audio.start();
       if (!gestureDone) {
         gestureDone = true;
-        audio.start();
         requestWakeLock();
         telemetry.enableMotion();
-        tapHint.classList.add('hidden');
-      } else {
-        audio.start();
       }
+      syncTapHint();
+      setTimeout(syncTapHint, 180);
     }
 
     // Idle auto-hide (4 s when panel collapsed, 10 s when panel open)
@@ -195,10 +204,12 @@
       window.addEventListener(evt, wakeUi, { passive: true });
     });
 
-    window.addEventListener('pointerdown', function () {
-      wakeUi();
-      unlockByGesture();
-    }, { capture: true, passive: true });
+    ['touchend', 'click'].forEach(function (evt) {
+      window.addEventListener(evt, function () {
+        wakeUi();
+        unlockByGesture();
+      }, { capture: true, passive: true });
+    });
 
     tapHint.addEventListener('click', function () {
       unlockByGesture();
