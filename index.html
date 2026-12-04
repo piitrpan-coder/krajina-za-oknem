@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Krajina za oknem – reaktivní vlakový přehrávač a generativní audiovizuální okno.">
+  <title>Krajina za oknem</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="caption" aria-live="polite"></div>
+
+  <div id="tap-hint" role="button" tabindex="0">Klepněte kamkoli pro zvuk ▸</div>
+
+  <header id="topbar">
+    <div class="topbar-group view-tabs" role="tablist" aria-label="Pohled">
+      <button type="button" class="tab-btn active" data-view="cinema" title="Filmové okno (1)">Okno</button>
+      <button type="button" class="tab-btn" data-view="radar" title="Noční radar (2)">Radar</button>
+      <button type="button" class="tab-btn" data-view="hybrid" title="Hybridní pohled (3)">Hybrid</button>
+    </div>
+
+    <div class="topbar-group telemetry-pill">
+      <span id="badge-source" class="badge">SIM</span>
+      <span id="badge-speed" class="mono-num">110 km/h</span>
+      <span id="badge-wakelock" class="wakelock-ind" title="Zámek obrazovky">◐</span>
+    </div>
+
+    <div class="topbar-group topbar-actions">
+      <button type="button" id="btn-fullscreen" class="icon-btn" title="Celá obrazovka (F)" aria-label="Celá obrazovka">⛶</button>
+      <button type="button" id="btn-panel" class="icon-btn active" title="Ovládací panel (P)" aria-label="Ovládací panel">☰</button>
+    </div>
+  </header>
+
+  <aside id="panel" aria-label="Nastavení cesty a zvuku">
+    <section class="panel-section">
+      <h2>Jízda</h2>
+      <div class="radio-row">
+        <label class="radio-pill">
+          <input type="radio" name="drive-mode" value="sim" checked>
+          <span>Simulace</span>
+        </label>
+        <label class="radio-pill">
+          <input type="radio" name="drive-mode" value="gps">
+          <span>Živá GPS</span>
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Trasa</span>
+        <select id="select-route"></select>
+      </label>
+
+      <div class="btn-row">
+        <button type="button" id="btn-restart" class="action-btn">Restart trasy</button>
+        <div class="scale-group" role="group" aria-label="Zrychlení času">
+          <button type="button" class="scale-btn active" data-scale="1">1×</button>
+          <button type="button" class="scale-btn" data-scale="10">10×</button>
+          <button type="button" class="scale-btn" data-scale="30">30×</button>
+          <button type="button" class="scale-btn" data-scale="60">60×</button>
+        </div>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-auto-speed" checked>
+        <span>Auto rychlostní profil</span>
+      </label>
+
+      <label class="field">
+        <span class="field-head">
+          <span>Rychlost vlaku</span>
+          <span id="lbl-speed" class="mono-num">110 km/h</span>
+        </span>
+        <input type="range" id="rng-speed" min="0" max="160" step="1" value="110">
+      </label>
+    </section>
+
+    <section class="panel-section">
+      <h2>Světlo</h2>
+      <label class="check-row">
+        <input type="checkbox" id="chk-real-time" checked>
+        <span>Skutečný čas</span>
+      </label>
+
+      <label class="field">
+        <span class="field-head">
+          <span>Místní čas</span>
+          <span id="lbl-sun" class="mono-num">--:-- · --°</span>
+        </span>
+        <input type="range" id="rng-time" min="0" max="24" step="0.05" value="17.5">
+      </label>
+
+      <button type="button" id="btn-day-timelapse" class="action-btn full-btn">▶ Den za 3 min</button>
+    </section>
+
+    <section class="panel-section">
+      <h2>Počasí</h2>
+      <label class="field">
+        <select id="select-weather">
+          <option value="auto">Automaticky (Open-Meteo)</option>
+          <option value="clear">Jasno</option>
+          <option value="cloudy">Oblačno</option>
+          <option value="fog">Mlha</option>
+          <option value="rain">Déšť</option>
+          <option value="snow">Sněžení</option>
+          <option value="storm">Bouřka</option>
+        </select>
+      </label>
+      <div id="lbl-weather-meta" class="meta-line">výchozí · 10 °C · vítr 12 km/h</div>
+    </section>
+
+    <section class="panel-section">
+      <h2>Zvuk</h2>
+      <label class="field">
+        <span class="field-head">
+          <span>Moje hudba</span>
+          <span id="lbl-vol-music" class="mono-num">80 %</span>
+        </span>
+        <input type="range" id="rng-vol-music" min="0" max="100" step="1" value="80">
+      </label>
+
+      <label class="field">
+        <span class="field-head">
+          <span>Zvuk krajiny a vlaku</span>
+          <span id="lbl-vol-ambient" class="mono-num">70 %</span>
+        </span>
+        <input type="range" id="rng-vol-ambient" min="0" max="100" step="1" value="70">
+      </label>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-auto-boost" checked>
+        <span>Auto-zesílení krajiny v tichu</span>
+      </label>
+
+      <div class="file-upload-row">
+        <label class="action-btn file-btn">
+          <span>+ Přidat hudbu</span>
+          <input type="file" id="file-audio" multiple accept="audio/*,.mp3,.flac,.wav,.ogg,.m4a">
+        </label>
+        <div class="transport-group">
+          <button type="button" id="btn-prev" class="icon-btn sm" title="Předchozí skladba">⏮</button>
+          <button type="button" id="btn-play" class="icon-btn sm" title="Přehrát / Pozastavit (Space)">⏯</button>
+          <button type="button" id="btn-next" class="icon-btn sm" title="Další skladba">⏭</button>
+        </div>
+      </div>
+
+      <ol id="playlist" class="playlist"></ol>
+    </section>
+
+    <section class="panel-section">
+      <h2>Radar</h2>
+      <div class="radio-row">
+        <button type="button" class="theme-btn active" data-theme="amber">Jantar</button>
+        <button type="button" class="theme-btn" data-theme="ice">Led</button>
+      </div>
+    </section>
+  </aside>
+
+  <script src="./js/bus.js"></script>
+  <script src="./js/sun.js"></script>
+  <script src="./js/routes.js"></script>
+  <script src="./js/telemetry.js"></script>
+  <script src="./js/visualizer.js"></script>
+  <script src="./js/audio-engine.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

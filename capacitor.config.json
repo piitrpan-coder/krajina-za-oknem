@@ -1,0 +1,11 @@
+{
+  "appId": "cz.krajinazaoknem.app",
+  "appName": "Krajina za oknem",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

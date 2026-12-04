@@ -1,0 +1,804 @@
+(function (root) {
+  'use strict';
+
+  var KZO = root.KZO = root.KZO || {};
+  var Sun = KZO.Sun;
+  var Routes = KZO.ROUTES;
+  var getRoute = KZO.getRoute;
+  var haversine = KZO.haversine;
+  var RAD = Math.PI / 180;
+
+  function clamp(v, min, max) {
+    return v < min ? min : (v > max ? max : v);
+  }
+
+  function hash1(x) {
+    var s = Math.sin(x * 127.1 + 31.7) * 43758.5453;
+    return s - Math.floor(s);
+  }
+
+  function noise1D(x) {
+    var i = Math.floor(x);
+    var f = x - i;
+    var u = f * f * (3 - 2 * f);
+    return hash1(i) * (1 - u) + hash1(i + 1) * u;
+  }
+
+  // --- TrainPhysics (Simulation along a route) ---
+  function TrainPhysics(route) {
+    this.route = route;
+    this.distM = 0;
+    this.speedMs = 0;
+    this.dwellTimer = 0;
+    this.stoppedAtIdx = -1;
+    this.endWaitTimer = 0;
+    this.finished = false;
+    this.manualSpeedKmh = null;
+    this.timeScale = 1;
+    this.triggeredWp = {};
+    this.reset(true);
+  }
+
+  TrainPhysics.prototype.setRoute = function (route) {
+    this.route = route;
+    this.reset(true);
+  };
+
+  TrainPhysics.prototype.reset = function (initialStart) {
+    this.distM = initialStart ? Math.min(2000, this.route.lengthM * 0.1) : 0;
+    var startKmh = this.route.region === 'is' ? 70 : 110;
+    this.speedMs = initialStart ? startKmh / 3.6 : 0;
+    this.dwellTimer = 0;
+    this.stoppedAtIdx = initialStart ? 0 : -1;
+    this.endWaitTimer = 0;
+    this.finished = false;
+    this.triggeredWp = {};
+    if (initialStart && this.route.points.length > 0) {
+      this.triggeredWp[0] = true;
+    }
+  };
+
+  TrainPhysics.prototype.nextStopDist = function () {
+    var pts = this.route.points;
+    for (var i = 0; i < pts.length; i++) {
+      if (pts[i].stop && pts[i].distM > this.distM + 5 && i !== this.stoppedAtIdx) {
+        return { idx: i, dist: pts[i].distM - this.distM, dwell: pts[i].dwell || 30 };
+      }
+    }
+    var lastIdx = pts.length - 1;
+    return { idx: lastIdx, dist: Math.max(0, this.route.lengthM - this.distM), dwell: 20 };
+  };
+
+  TrainPhysics.prototype.step = function (realDt) {
+    var simDt = realDt * this.timeScale;
+    var pts = this.route.points;
+
+    if (this.finished) {
+      this.speedMs = 0;
+      this.endWaitTimer -= simDt;
+      if (this.endWaitTimer <= 0) {
+        this.reset(false);
+        return { restartLoop: true };
+      }
+      return {};
+    }
+
+    if (this.dwellTimer > 0) {
+      this.speedMs = 0;
+      this.dwellTimer -= simDt;
+      if (this.dwellTimer <= 0) {
+        this.dwellTimer = 0;
+      }
+      return {};
+    }
+
+    var targetMs;
+    var accel;
+    var decel;
+
+    if (this.manualSpeedKmh !== null) {
+      targetMs = this.manualSpeedKmh / 3.6;
+      accel = 1.2;
+      decel = 1.5;
+    } else {
+      var vmaxMs = this.route.vmaxAt(this.distM) / 3.6;
+      var ns = this.nextStopDist();
+      var brakeMs = Math.sqrt(Math.max(0, 2 * 0.5 * ns.dist));
+      targetMs = Math.min(vmaxMs, brakeMs);
+      if (ns.dist < 15 && this.speedMs < 1.5) {
+        this.distM = pts[ns.idx].distM;
+        this.speedMs = 0;
+        if (ns.idx === pts.length - 1) {
+          this.finished = true;
+          this.endWaitTimer = 20;
+        } else {
+          this.stoppedAtIdx = ns.idx;
+          this.dwellTimer = ns.dwell;
+        }
+        return {};
+      }
+      accel = 0.45;
+      decel = 0.6;
+    }
+
+    var diff = targetMs - this.speedMs;
+    if (diff > 0) {
+      this.speedMs = Math.min(targetMs, this.speedMs + accel * simDt);
+    } else if (diff < 0) {
+      this.speedMs = Math.max(targetMs, this.speedMs - decel * simDt);
+    }
+
+    this.distM += this.speedMs * simDt;
+
+    if (this.distM >= this.route.lengthM) {
+      if (this.manualSpeedKmh !== null) {
+        this.distM = 0;
+        this.triggeredWp = {};
+      } else {
+        this.distM = this.route.lengthM;
+        this.speedMs = 0;
+        this.finished = true;
+        this.endWaitTimer = 20;
+      }
+    }
+
+    return {};
+  };
+
+  // --- GpsTracker (Live GPS + Inertial Dead-Reckoning) ---
+  function GpsTracker() {
+    this.watchId = null;
+    this.active = false;
+    this.hasFix = false;
+    this.lat = 0;
+    this.lon = 0;
+    this.heading = 0;
+    this.speedMs = 0;
+    this.rawSpeedMs = 0;
+    this.lastFixTime = 0;
+    this.prevFix = null;
+    this.lowSpeedSince = 0;
+    this.status = 'waiting';
+    this.drSec = 0;
+    this.trail = [];
+    this.wpCooldown = {};
+  }
+
+  GpsTracker.prototype.start = function (fallbackPos) {
+    if (this.active) return;
+    this.active = true;
+    this.lat = fallbackPos.lat;
+    this.lon = fallbackPos.lon;
+    this.heading = fallbackPos.heading || 0;
+    this.status = 'waiting';
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      this.status = 'lost';
+      return;
+    }
+
+    var self = this;
+    this.watchId = navigator.geolocation.watchPosition(
+      function (pos) { self.onFix(pos); },
+      function () {
+        if (!self.hasFix) self.status = 'waiting';
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+    );
+  };
+
+  GpsTracker.prototype.stop = function () {
+    this.active = false;
+    if (this.watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(this.watchId);
+      this.watchId = null;
+    }
+  };
+
+  GpsTracker.prototype.onFix = function (pos) {
+    var c = pos.coords;
+    if (!c || (typeof c.accuracy === 'number' && c.accuracy > 100)) {
+      return;
+    }
+
+    var now = Date.now();
+    var measuredMs = null;
+
+    if (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) {
+      measuredMs = c.speed;
+    } else if (this.prevFix) {
+      var dt = (now - this.prevFix.time) / 1000;
+      if (dt > 0.4) {
+        var d = haversine({ lat: this.prevFix.lat, lon: this.prevFix.lon }, { lat: c.latitude, lon: c.longitude });
+        measuredMs = d / dt;
+      }
+    }
+
+    if (measuredMs !== null && measuredMs * 3.6 > 250) {
+      return;
+    }
+
+    if (this.prevFix && (now - this.prevFix.time) > 200) {
+      var jumpDist = haversine({ lat: this.prevFix.lat, lon: this.prevFix.lon }, { lat: c.latitude, lon: c.longitude });
+      var jumpDt = (now - this.prevFix.time) / 1000;
+      if (jumpDt > 0 && (jumpDist / jumpDt) * 3.6 > 250) {
+        return;
+      }
+    }
+
+    if (typeof c.heading === 'number' && !isNaN(c.heading) && (measuredMs === null || measuredMs > 1.0)) {
+      this.heading = c.heading;
+    } else if (this.prevFix) {
+      var moved = haversine({ lat: this.prevFix.lat, lon: this.prevFix.lon }, { lat: c.latitude, lon: c.longitude });
+      if (moved > 5) {
+        var lat1 = this.prevFix.lat * RAD;
+        var lat2 = c.latitude * RAD;
+        var dLon = (c.longitude - this.prevFix.lon) * RAD;
+        var y = Math.sin(dLon) * Math.cos(lat2);
+        var x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+        this.heading = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+      }
+    }
+
+    this.lat = c.latitude;
+    this.lon = c.longitude;
+    this.hasFix = true;
+    this.lastFixTime = now;
+    this.drSec = 0;
+
+    if (measuredMs !== null) {
+      this.rawSpeedMs = this.rawSpeedMs * 0.7 + measuredMs * 0.3;
+      if (this.rawSpeedMs * 3.6 < 3) {
+        if (!this.lowSpeedSince) this.lowSpeedSince = now;
+      } else {
+        this.lowSpeedSince = 0;
+      }
+    }
+
+    this.prevFix = { lat: c.latitude, lon: c.longitude, time: now };
+
+    var lastTrail = this.trail[this.trail.length - 1];
+    if (!lastTrail || haversine(lastTrail, { lat: this.lat, lon: this.lon }) > 25) {
+      this.trail.push({ lat: this.lat, lon: this.lon });
+      if (this.trail.length > 500) this.trail.shift();
+    }
+  };
+
+  GpsTracker.prototype.step = function (dt, route) {
+    if (!this.hasFix) {
+      this.status = 'waiting';
+      this.speedMs = 0;
+      this.drSec = 0;
+      return;
+    }
+
+    var now = Date.now();
+    var ageSec = (now - this.lastFixTime) / 1000;
+
+    if (ageSec <= 3) {
+      this.status = 'live';
+      this.drSec = 0;
+
+      var targetMs = this.rawSpeedMs;
+      var maxDecel = 1.0;
+      if (this.lowSpeedSince && (now - this.lowSpeedSince) >= 4000) {
+        targetMs = 0;
+        maxDecel = 0.8;
+      }
+
+      var diff = targetMs - this.speedMs;
+      if (diff > 0) {
+        this.speedMs = Math.min(targetMs, this.speedMs + 1.2 * dt);
+      } else if (diff < 0) {
+        this.speedMs = Math.max(targetMs, this.speedMs - maxDecel * dt);
+      }
+    } else if (ageSec <= 90) {
+      this.status = 'dead-reckoning';
+      this.drSec = ageSec;
+      this.speedMs *= Math.pow(0.998, dt);
+
+      var proj = route ? route.project(this.lat, this.lon) : null;
+      if (proj && proj.offM <= 20000) {
+        var nextPos = route.posAt(proj.distM + this.speedMs * dt);
+        this.lat = nextPos.lat;
+        this.lon = nextPos.lon;
+        this.heading = nextPos.heading;
+      } else {
+        var dist = this.speedMs * dt;
+        var headRad = this.heading * RAD;
+        this.lat += (dist * Math.cos(headRad)) / 111320;
+        this.lon += (dist * Math.sin(headRad)) / (111320 * Math.cos(this.lat * RAD));
+      }
+    } else {
+      this.status = 'lost';
+      this.drSec = ageSec;
+      this.speedMs = Math.max(0, this.speedMs - 0.3 * dt);
+    }
+  };
+
+  // --- MotionSensor (1-8 Hz bandpass on DeviceMotion) ---
+  function MotionSensor() {
+    this.enabled = false;
+    this.lastEventAt = 0;
+    this.rmsEma = 0;
+    this.railSway = 0;
+    this.gravY = 0;
+    this.gravZ = 0;
+    this.hpY = { prevIn: 0, prevOut: 0 };
+    this.hpZ = { prevIn: 0, prevOut: 0 };
+    this.lpY = 0;
+    this.lpZ = 0;
+    this.synthTime = 0;
+    this._onMotion = this.handleMotion.bind(this);
+  }
+
+  MotionSensor.prototype.enable = function () {
+    if (this.enabled || typeof window === 'undefined') return;
+    var self = this;
+    function attach() {
+      if (self.enabled) return;
+      self.enabled = true;
+      window.addEventListener('devicemotion', self._onMotion, { passive: true });
+    }
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      DeviceMotionEvent.requestPermission().then(function (res) {
+        if (res === 'granted') attach();
+      }).catch(function () {});
+    } else if (typeof DeviceMotionEvent !== 'undefined') {
+      attach();
+    }
+  };
+
+  MotionSensor.prototype.handleMotion = function (ev) {
+    var acc = ev.acceleration;
+    var y = 0;
+    var z = 0;
+    var rawDt = typeof ev.interval === 'number' && ev.interval > 0 ? ev.interval : 0.016;
+    if (rawDt > 1) rawDt /= 1000;
+    var dt = clamp(rawDt, 0.005, 0.1);
+
+    if (acc && acc.y !== null && acc.z !== null) {
+      y = acc.y || 0;
+      z = acc.z || 0;
+    } else if (ev.accelerationIncludingGravity) {
+      var ag = ev.accelerationIncludingGravity;
+      var gy = ag.y || 0;
+      var gz = ag.z || 0;
+      var gAlpha = dt / (0.5 + dt);
+      this.gravY = this.gravY * (1 - gAlpha) + gy * gAlpha;
+      this.gravZ = this.gravZ * (1 - gAlpha) + gz * gAlpha;
+      y = gy - this.gravY;
+      z = gz - this.gravZ;
+    } else {
+      return;
+    }
+
+    // 1 Hz high-pass
+    var rcHp = 1 / (2 * Math.PI * 1);
+    var aHp = rcHp / (rcHp + dt);
+    var hy = aHp * (this.hpY.prevOut + y - this.hpY.prevIn);
+    this.hpY.prevIn = y;
+    this.hpY.prevOut = hy;
+
+    var hz = aHp * (this.hpZ.prevOut + z - this.hpZ.prevIn);
+    this.hpZ.prevIn = z;
+    this.hpZ.prevOut = hz;
+
+    // 8 Hz low-pass
+    var rcLp = 1 / (2 * Math.PI * 8);
+    var aLp = dt / (rcLp + dt);
+    this.lpY += aLp * (hy - this.lpY);
+    this.lpZ += aLp * (hz - this.lpZ);
+
+    var mag = Math.hypot(this.lpY, this.lpZ);
+    var eAlpha = dt / (1.5 + dt);
+    this.rmsEma = this.rmsEma * (1 - eAlpha) + mag * eAlpha;
+    this.railSway = clamp((this.rmsEma - 0.03) / 0.4, 0, 1);
+    this.lastEventAt = Date.now();
+  };
+
+  MotionSensor.prototype.getSway = function (dt, speedKmh, nearStationDistM, isSim) {
+    this.synthTime += dt;
+    var liveRecent = this.enabled && !isSim && (Date.now() - this.lastEventAt) < 3000;
+    if (liveRecent) {
+      return this.railSway;
+    }
+    var base = 0.35 * (speedKmh / 160) + 0.15 * noise1D(this.synthTime * 0.7);
+    if (nearStationDistM < 800 && speedKmh > 10) {
+      var jolt = Math.pow(noise1D(this.synthTime * 3.1), 4) * 0.45 * (1 - nearStationDistM / 800);
+      base += jolt;
+    }
+    return clamp(base, 0, 1);
+  };
+
+  // --- WeatherService (Open-Meteo + localStorage cache) ---
+  function mapWmoCode(code) {
+    if (code === 0 || code === 1) return { kind: 'clear', intensity: 0 };
+    if (code === 2 || code === 3) return { kind: 'cloudy', intensity: 0 };
+    if (code === 45 || code === 48) return { kind: 'fog', intensity: 0.6 };
+    if (code >= 51 && code <= 57) return { kind: 'rain', intensity: 0.3 };
+    if (code === 61 || code === 80) return { kind: 'rain', intensity: 0.5 };
+    if (code === 63 || code === 81) return { kind: 'rain', intensity: 0.7 };
+    if ((code >= 65 && code <= 67) || code === 82) return { kind: 'rain', intensity: 1.0 };
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+      var snowInt = (code === 75 || code === 86) ? 0.9 : (code === 73 ? 0.65 : 0.45);
+      return { kind: 'snow', intensity: snowInt };
+    }
+    if (code >= 95 && code <= 99) return { kind: 'storm', intensity: 1.0 };
+    return { kind: 'clear', intensity: 0 };
+  }
+
+  function WeatherService() {
+    this.CACHE_KEY = 'kzo.weather';
+    this.overrideKind = null;
+    this.lastFetchAt = 0;
+    this.lastFetchPos = null;
+    this.inFlight = false;
+    this.realWeather = {
+      kind: 'clear',
+      code: 0,
+      tempC: 10,
+      windKmh: 12,
+      cloud: 20,
+      intensity: 0,
+      source: 'default'
+    };
+    this.loadCache();
+  }
+
+  WeatherService.prototype.loadCache = function () {
+    try {
+      var raw = localStorage.getItem(this.CACHE_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.data) {
+        this.realWeather = Object.assign({}, parsed.data, { source: 'cache' });
+        this.lastFetchAt = parsed.ts || 0;
+        if (typeof parsed.lat === 'number' && typeof parsed.lon === 'number') {
+          this.lastFetchPos = { lat: parsed.lat, lon: parsed.lon };
+        }
+      }
+    } catch (_) {}
+  };
+
+  WeatherService.prototype.saveCache = function (lat, lon, data) {
+    try {
+      localStorage.setItem(this.CACHE_KEY, JSON.stringify({
+        ts: Date.now(),
+        lat: lat,
+        lon: lon,
+        data: data
+      }));
+    } catch (_) {}
+  };
+
+  WeatherService.prototype.maybeFetch = function (lat, lon) {
+    if (this.inFlight || typeof fetch !== 'function') return;
+    var now = Date.now();
+    var ageOk = (now - this.lastFetchAt) < 15 * 60 * 1000;
+    var distOk = this.lastFetchPos ? haversine(this.lastFetchPos, { lat: lat, lon: lon }) < 15000 : false;
+    if (this.lastFetchAt > 0 && ageOk && distOk) return;
+
+    this.inFlight = true;
+    this.lastFetchAt = now;
+    this.lastFetchPos = { lat: lat, lon: lon };
+
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' +
+      lat.toFixed(4) + '&longitude=' + lon.toFixed(4) +
+      '&current=temperature_2m,weather_code,wind_speed_10m,cloud_cover';
+
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+    var self = this;
+
+    fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (json) {
+        if (timer) clearTimeout(timer);
+        self.inFlight = false;
+        if (!json || !json.current) return;
+        var cur = json.current;
+        var code = typeof cur.weather_code === 'number' ? cur.weather_code : 0;
+        var mapped = mapWmoCode(code);
+        var data = {
+          kind: mapped.kind,
+          code: code,
+          tempC: typeof cur.temperature_2m === 'number' ? cur.temperature_2m : 10,
+          windKmh: typeof cur.wind_speed_10m === 'number' ? cur.wind_speed_10m : 10,
+          cloud: typeof cur.cloud_cover === 'number' ? cur.cloud_cover : 20,
+          intensity: mapped.intensity,
+          source: 'live'
+        };
+        var prevKind = self.get().kind;
+        self.realWeather = data;
+        self.saveCache(lat, lon, data);
+        if (self.get().kind !== prevKind) {
+          KZO.emit('weather', self.get());
+        }
+      })
+      .catch(function (err) {
+        if (timer) clearTimeout(timer);
+        self.inFlight = false;
+        console.info('Open-Meteo nedostupné, používá se offline stav:', err && err.message ? err.message : err);
+      });
+  };
+
+  WeatherService.prototype.setOverride = function (kind) {
+    var prevKind = this.get().kind;
+    this.overrideKind = kind || null;
+    if (this.get().kind !== prevKind) {
+      KZO.emit('weather', this.get());
+    }
+  };
+
+  WeatherService.prototype.get = function () {
+    if (!this.overrideKind) {
+      return this.realWeather;
+    }
+    var cloudMap = {
+      clear: 10,
+      cloudy: 85,
+      fog: 100,
+      rain: 90,
+      snow: 90,
+      storm: 100
+    };
+    var intMap = {
+      clear: 0,
+      cloudy: 0,
+      fog: 0.7,
+      rain: 0.7,
+      snow: 0.7,
+      storm: 1.0
+    };
+    return {
+      kind: this.overrideKind,
+      code: this.realWeather.code,
+      tempC: this.overrideKind === 'snow' && this.realWeather.tempC > 0 ? -1 : this.realWeather.tempC,
+      windKmh: this.realWeather.windKmh || 15,
+      cloud: cloudMap[this.overrideKind] !== undefined ? cloudMap[this.overrideKind] : 50,
+      intensity: intMap[this.overrideKind] !== undefined ? intMap[this.overrideKind] : 0.7,
+      source: 'override'
+    };
+  };
+
+  // --- Main Telemetry controller ---
+  function Telemetry(initialRouteId) {
+    this.mode = 'sim';
+    this.route = getRoute(initialRouteId || 'olomouc-praha');
+    this.physics = new TrainPhysics(this.route);
+    this.gps = new GpsTracker();
+    this.motion = new MotionSensor();
+    this.weather = new WeatherService();
+
+    this.timeOverride = null;
+    this.odometerM = 0;
+    this.lastPhaseId = null;
+    this.lastTunnelName = null;
+    this.prevWp = this.route.points[0] || null;
+    this._startupWpEmitted = false;
+  }
+
+  Telemetry.prototype.setMode = function (mode) {
+    if (mode === this.mode) return;
+    this.mode = mode === 'gps' ? 'gps' : 'sim';
+    if (this.mode === 'gps') {
+      var pos = this.route.posAt(this.physics.distM);
+      this.gps.start(pos);
+    } else {
+      this.gps.stop();
+    }
+  };
+
+  Telemetry.prototype.setRoute = function (routeId) {
+    this.route = getRoute(routeId);
+    this.physics.setRoute(this.route);
+    this.prevWp = this.route.points[0] || null;
+    this.lastTunnelName = null;
+    this._startupWpEmitted = false;
+  };
+
+  Telemetry.prototype.restart = function () {
+    this.physics.reset(true);
+    this.prevWp = this.route.points[0] || null;
+    this.lastTunnelName = null;
+    this._startupWpEmitted = false;
+  };
+
+  Telemetry.prototype.setTimeScale = function (scale) {
+    this.physics.timeScale = Math.max(1, Number(scale) || 1);
+  };
+
+  Telemetry.prototype.setManualSpeed = function (kmh) {
+    this.physics.manualSpeedKmh = kmh === null || kmh === undefined ? null : clamp(Number(kmh), 0, 160);
+  };
+
+  Telemetry.prototype.setTimeOverride = function (hour) {
+    this.timeOverride = hour === null || hour === undefined ? null : clamp(Number(hour), 0, 24);
+  };
+
+  Telemetry.prototype.setWeatherOverride = function (kind) {
+    this.weather.setOverride(kind);
+  };
+
+  Telemetry.prototype.enableMotion = function () {
+    this.motion.enable();
+  };
+
+  Telemetry.prototype.nearestStationDist = function (distM) {
+    var best = Infinity;
+    var pts = this.route.points;
+    for (var i = 0; i < pts.length; i++) {
+      var d = Math.abs(pts[i].distM - distM);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  Telemetry.prototype.computeNextPrevWp = function (distM) {
+    var pts = this.route.points;
+    var next = pts[pts.length - 1];
+    var prev = pts[0];
+    for (var i = 0; i < pts.length; i++) {
+      if (pts[i].distM <= distM) {
+        prev = pts[i];
+      } else {
+        next = pts[i];
+        break;
+      }
+    }
+    return {
+      prevWp: prev,
+      nextWp: {
+        name: next.name,
+        distM: Math.max(0, next.distM - distM)
+      }
+    };
+  };
+
+  Telemetry.prototype.update = function (dt) {
+    var safeDt = clamp(dt || 0.016, 0, 0.1);
+    var lat, lon, heading, speedMs, distM, gpsStatus, drSec;
+
+    if (this.mode === 'sim') {
+      var stepRes = this.physics.step(safeDt);
+      if (stepRes.restartLoop) {
+        this.prevWp = this.route.points[0] || null;
+      }
+      distM = this.physics.distM;
+      var pos = this.route.posAt(distM);
+      lat = pos.lat;
+      lon = pos.lon;
+      heading = pos.heading;
+      speedMs = this.physics.speedMs;
+      gpsStatus = 'sim';
+      drSec = 0;
+    } else {
+      this.gps.step(safeDt, this.route);
+      lat = this.gps.lat;
+      lon = this.gps.lon;
+      heading = this.gps.heading;
+      speedMs = this.gps.speedMs;
+      gpsStatus = this.gps.status;
+      drSec = this.gps.drSec;
+      var proj = this.route.project(lat, lon);
+      distM = proj.offM <= 20000 ? proj.distM : 0;
+    }
+
+    var speedKmh = speedMs * 3.6;
+    this.odometerM += speedMs * safeDt;
+
+    var inTunnel = false;
+    var tunnelName = null;
+    var tunnels = this.route.tunnels || [];
+    for (var t = 0; t < tunnels.length; t++) {
+      if (distM >= tunnels[t].startM && distM <= tunnels[t].endM) {
+        inTunnel = true;
+        tunnelName = tunnels[t].name;
+        break;
+      }
+    }
+    if (inTunnel && this.mode === 'sim') {
+      gpsStatus = 'dead-reckoning';
+    }
+    if (tunnelName !== this.lastTunnelName) {
+      this.lastTunnelName = tunnelName;
+      KZO.emit('tunnel', { inTunnel: inTunnel, tunnelName: tunnelName });
+    }
+
+    this.weather.maybeFetch(lat, lon);
+    var w = this.weather.get();
+
+    var now = new Date();
+    var simDate = this.timeOverride === null
+      ? now
+      : Sun.dateForLocalSolarHour(lon, now, this.timeOverride);
+
+    var sunPos = Sun.position(lat, lon, simDate);
+    var sunPhase = Sun.phase(sunPos.altitude);
+    if (this.lastPhaseId !== sunPhase.id) {
+      this.lastPhaseId = sunPhase.id;
+      KZO.emit('phase', sunPhase);
+    }
+
+    var nearDist = this.nearestStationDist(distM);
+    var railSway = this.motion.getSway(safeDt, speedKmh, nearDist, this.mode === 'sim');
+    var wpInfo = this.computeNextPrevWp(distM);
+    this.prevWp = wpInfo.prevWp;
+
+    var state = {
+      mode: this.mode,
+      routeId: this.route.id,
+      route: this.route,
+      lat: lat,
+      lon: lon,
+      heading: heading,
+      speedKmh: speedKmh,
+      distM: distM,
+      odometerM: this.odometerM,
+      gpsStatus: gpsStatus,
+      drSec: drSec,
+      inTunnel: inTunnel,
+      tunnelName: tunnelName,
+      railSway: railSway,
+      sunAlt: sunPos.altitude,
+      sunAz: sunPos.azimuth,
+      phase: sunPhase,
+      simDate: simDate,
+      timeOverride: this.timeOverride,
+      weather: w,
+      nextWp: wpInfo.nextWp,
+      prevWp: wpInfo.prevWp,
+      trail: this.gps.trail
+    };
+
+    // Waypoint events
+    if (this.mode === 'sim') {
+      if (!this._startupWpEmitted && this.route.points.length > 0) {
+        this._startupWpEmitted = true;
+        KZO.emit('waypoint', {
+          name: this.route.points[0].name,
+          km: this.route.points[0].distM / 1000,
+          state: state
+        });
+      }
+      var pts = this.route.points;
+      for (var i = 0; i < pts.length; i++) {
+        if (!this.physics.triggeredWp[i] && distM >= Math.max(0, pts[i].distM - 400)) {
+          this.physics.triggeredWp[i] = true;
+          KZO.emit('waypoint', {
+            name: pts[i].name,
+            km: pts[i].distM / 1000,
+            state: state
+          });
+        }
+      }
+    } else if (this.gps.hasFix) {
+      var nowMs = Date.now();
+      var gPts = this.route.points;
+      for (var j = 0; j < gPts.length; j++) {
+        var dWp = haversine({ lat: lat, lon: lon }, gPts[j]);
+        var lastHit = this.gps.wpCooldown[j] || 0;
+        if (dWp <= 3000 && (nowMs - lastHit) > 30 * 60 * 1000) {
+          this.gps.wpCooldown[j] = nowMs;
+          KZO.emit('waypoint', {
+            name: gPts[j].name,
+            km: gPts[j].distM / 1000,
+            state: state
+          });
+        }
+      }
+    }
+
+    return state;
+  };
+
+  KZO.TrainPhysics = TrainPhysics;
+  KZO.GpsTracker = GpsTracker;
+  KZO.MotionSensor = MotionSensor;
+  KZO.WeatherService = WeatherService;
+  KZO.Telemetry = Telemetry;
+})(typeof window !== 'undefined' ? window : globalThis);
