@@ -1,4 +1,4 @@
-const CACHE = 'kzo-v4';
+const CACHE = 'kzo-v5';
 
 const APP_SHELL = [
   './',
@@ -44,15 +44,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  event.respondWith(
-    fetch(req)
-      .then((resp) => {
-        if (resp && resp.status === 200 && resp.type === 'basic') {
-          const clone = resp.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, clone));
-        }
-        return resp;
-      })
-      .catch(() => caches.match(req))
-  );
+  event.respondWith(respond(event, req));
 });
+
+const NETWORK_TIMEOUT_MS = 3000;
+
+// Network first, but never let a weak train connection block a cached copy.
+async function respond(event, req) {
+  const cache = await caches.open(CACHE);
+  const network = fetch(req).then(async (resp) => {
+    if (resp && resp.status === 200 && resp.type === 'basic') {
+      await cache.put(req, resp.clone());
+    }
+    return resp;
+  });
+  event.waitUntil(network.catch(() => {}));
+
+  // ignoreSearch: the shell is precached without the ?v= suffix used in index.html
+  const cached = (await cache.match(req)) ||
+    (await cache.match(req, { ignoreSearch: true })) ||
+    (req.mode === 'navigate' ? await cache.match('./index.html') : undefined);
+  if (!cached) return network;
+
+  const timeout = new Promise((resolve) => setTimeout(resolve, NETWORK_TIMEOUT_MS, cached));
+  return Promise.race([network.catch(() => cached), timeout]);
+}

@@ -50,6 +50,7 @@
     this.speedMs = initialStart ? startKmh / 3.6 : 0;
     this.dwellTimer = 0;
     this.stoppedAtIdx = initialStart ? 0 : -1;
+    this.passedM = this.distM;
     this.endWaitTimer = 0;
     this.finished = false;
     this.triggeredWp = {};
@@ -61,16 +62,37 @@
   TrainPhysics.prototype.nextStopDist = function () {
     var pts = this.route.points;
     for (var i = 0; i < pts.length; i++) {
-      if (pts[i].stop && pts[i].distM > this.distM + 5 && i !== this.stoppedAtIdx) {
-        return { idx: i, dist: pts[i].distM - this.distM, dwell: pts[i].dwell || 30 };
+      if (pts[i].stop && i > this.stoppedAtIdx && pts[i].distM > this.passedM) {
+        return { idx: i, dist: Math.max(0, pts[i].distM - this.distM), dwell: pts[i].dwell || 30 };
       }
     }
     var lastIdx = pts.length - 1;
     return { idx: lastIdx, dist: Math.max(0, this.route.lengthM - this.distM), dwell: 20 };
   };
 
+  TrainPhysics.prototype.arriveAt = function (stop) {
+    this.distM = this.route.points[stop.idx].distM;
+    this.speedMs = 0;
+    if (stop.idx === this.route.points.length - 1) {
+      this.finished = true;
+      this.endWaitTimer = 20;
+    } else {
+      this.stoppedAtIdx = stop.idx;
+      this.dwellTimer = stop.dwell;
+    }
+  };
+
   TrainPhysics.prototype.step = function (realDt) {
-    var simDt = realDt * this.timeScale;
+    var total = realDt * this.timeScale;
+    var n = Math.max(1, Math.ceil(total / 0.25));
+    var result = {};
+    for (var i = 0; i < n; i++) {
+      if (this.advance(total / n).restartLoop) result.restartLoop = true;
+    }
+    return result;
+  };
+
+  TrainPhysics.prototype.advance = function (simDt) {
     var pts = this.route.points;
 
     if (this.finished) {
@@ -96,25 +118,20 @@
     var accel;
     var decel;
 
+    var ns = null;
     if (this.manualSpeedKmh !== null) {
+      // Stations driven through under manual control are not revisited
+      this.passedM = this.distM;
       targetMs = this.manualSpeedKmh / 3.6;
       accel = 1.2;
       decel = 1.5;
     } else {
       var vmaxMs = this.route.vmaxAt(this.distM) / 3.6;
-      var ns = this.nextStopDist();
+      ns = this.nextStopDist();
       var brakeMs = Math.sqrt(Math.max(0, 2 * 0.5 * ns.dist));
       targetMs = Math.min(vmaxMs, brakeMs);
-      if (ns.dist < 15 && this.speedMs < 1.5) {
-        this.distM = pts[ns.idx].distM;
-        this.speedMs = 0;
-        if (ns.idx === pts.length - 1) {
-          this.finished = true;
-          this.endWaitTimer = 20;
-        } else {
-          this.stoppedAtIdx = ns.idx;
-          this.dwellTimer = ns.dwell;
-        }
+      if (ns.dist < 15 && this.speedMs < 3) {
+        this.arriveAt(ns);
         return {};
       }
       accel = 0.45;
@@ -128,11 +145,22 @@
       this.speedMs = Math.max(targetMs, this.speedMs - decel * simDt);
     }
 
-    this.distM += this.speedMs * simDt;
+    var travelM = this.speedMs * simDt;
+    // At high time scales one step can jump past the platform
+    if (ns && travelM >= ns.dist) {
+      if (this.speedMs < 15) {
+        this.arriveAt(ns);
+        return {};
+      }
+      if (ns.idx < pts.length - 1) this.passedM = pts[ns.idx].distM;
+    }
+    this.distM += travelM;
 
     if (this.distM >= this.route.lengthM) {
       if (this.manualSpeedKmh !== null) {
         this.distM = 0;
+        this.passedM = 0;
+        this.stoppedAtIdx = 0;
         this.triggeredWp = {};
       } else {
         this.distM = this.route.lengthM;
@@ -146,6 +174,9 @@
   };
 
   // --- GpsTracker (Live GPS + Inertial Dead-Reckoning) ---
+  // Routes are straight lines between stations, so real track can lie a few km off
+  var DR_SNAP_M = 5000;
+
   function GpsTracker() {
     this.watchId = null;
     this.active = false;
@@ -160,6 +191,7 @@
     this.lowSpeedSince = 0;
     this.status = 'waiting';
     this.drSec = 0;
+    this.dr = null;
     this.trail = [];
     this.wpCooldown = {};
   }
@@ -245,6 +277,7 @@
     this.hasFix = true;
     this.lastFixTime = now;
     this.drSec = 0;
+    this.dr = null;
 
     if (measuredMs !== null) {
       this.rawSpeedMs = this.rawSpeedMs * 0.7 + measuredMs * 0.3;
@@ -262,6 +295,22 @@
       this.trail.push({ lat: this.lat, lon: this.lon });
       if (this.trail.length > 500) this.trail.shift();
     }
+  };
+
+  // Remember where we are relative to the route and which way we travel. The offset
+  // is kept constant, so entering dead reckoning never moves the position by itself.
+  GpsTracker.prototype.anchorToRoute = function (route) {
+    var proj = route ? route.project(this.lat, this.lon) : null;
+    if (!proj || proj.offM > DR_SNAP_M) return { route: route, onRoute: false };
+    var base = route.posAt(proj.distM);
+    return {
+      route: route,
+      onRoute: true,
+      distM: proj.distM,
+      dir: Math.cos((this.heading - base.heading) * RAD) < 0 ? -1 : 1,
+      dLat: this.lat - base.lat,
+      dLon: this.lon - base.lon
+    };
   };
 
   GpsTracker.prototype.step = function (dt, route) {
@@ -297,12 +346,14 @@
       this.drSec = ageSec;
       this.speedMs *= Math.pow(0.998, dt);
 
-      var proj = route ? route.project(this.lat, this.lon) : null;
-      if (proj && proj.offM <= 20000) {
-        var nextPos = route.posAt(proj.distM + this.speedMs * dt);
-        this.lat = nextPos.lat;
-        this.lon = nextPos.lon;
-        this.heading = nextPos.heading;
+      if (!this.dr || this.dr.route !== route) this.dr = this.anchorToRoute(route);
+      var dr = this.dr;
+      if (dr.onRoute) {
+        dr.distM += dr.dir * this.speedMs * dt;
+        var nextPos = route.posAt(dr.distM);
+        this.lat = nextPos.lat + dr.dLat;
+        this.lon = nextPos.lon + dr.dLon;
+        this.heading = dr.dir > 0 ? nextPos.heading : (nextPos.heading + 180) % 360;
       } else {
         var dist = this.speedMs * dt;
         var headRad = this.heading * RAD;
@@ -433,6 +484,7 @@
     this.overrideKind = null;
     this.lastFetchAt = 0;
     this.lastFetchPos = null;
+    this.dataPos = null;
     this.inFlight = false;
     this.realWeather = {
       kind: 'clear',
@@ -458,6 +510,7 @@
         this.lastFetchAt = parsed.ts || 0;
         if (typeof parsed.lat === 'number' && typeof parsed.lon === 'number') {
           this.lastFetchPos = { lat: parsed.lat, lon: parsed.lon };
+          this.dataPos = this.lastFetchPos;
         }
       }
     } catch (_) {}
@@ -474,11 +527,12 @@
     } catch (_) {}
   };
 
-  WeatherService.prototype.maybeFetch = function (lat, lon) {
+  WeatherService.prototype.maybeFetch = function (lat, lon, precise) {
     if (this.inFlight || typeof fetch !== 'function') return;
     var now = Date.now();
     var ageOk = (now - this.lastFetchAt) < 15 * 60 * 1000;
-    var distOk = this.lastFetchPos ? haversine(this.lastFetchPos, { lat: lat, lon: lon }) < 15000 : false;
+    var maxMoveM = precise ? 2000 : 15000;
+    var distOk = this.lastFetchPos ? haversine(this.lastFetchPos, { lat: lat, lon: lon }) < maxMoveM : false;
     if (this.lastFetchAt > 0 && ageOk && distOk) return;
 
     this.inFlight = true;
@@ -518,6 +572,7 @@
         };
         var prevKind = self.get().kind;
         self.realWeather = data;
+        self.dataPos = { lat: lat, lon: lon };
         self.saveCache(lat, lon, data);
         if (self.get().kind !== prevKind) {
           KZO.emit('weather', self.get());
@@ -528,6 +583,12 @@
         self.inFlight = false;
         console.info('Open-Meteo nedostupné, používá se offline stav:', err && err.message ? err.message : err);
       });
+  };
+
+  // Elevation only counts if the last successful fetch was made close to this spot
+  WeatherService.prototype.elevationNear = function (lat, lon) {
+    if (!this.dataPos || haversine(this.dataPos, { lat: lat, lon: lon }) > 2000) return null;
+    return this.realWeather.elevationM;
   };
 
   WeatherService.prototype.setOverride = function (kind) {
@@ -583,9 +644,12 @@
     this.region = 'cz';
     this.terrain = 'city';
     this.terrainOverride = null;
+    this.isUrban = true;
     this.elevationM = 219;
     this.lastGeoPos = null;
     this.geoInFlight = false;
+    this.geoSeq = 0;
+    this.fromPreset = false;
     this.identityChanged = false;
     this.loadCache();
   }
@@ -601,6 +665,7 @@
         this.name = p.name || this.name;
         this.region = p.region || (p.lat > 60 ? 'is' : 'cz');
         this.terrain = p.terrain || 'valley';
+        this.isUrban = typeof p.isUrban === 'boolean' ? p.isUrban : this.terrain === 'city';
         if (typeof p.elevationM === 'number') this.elevationM = p.elevationM;
       }
     } catch (_) {}
@@ -614,6 +679,7 @@
         name: this.name,
         region: this.region,
         terrain: this.terrain,
+        isUrban: this.isUrban,
         elevationM: this.elevationM
       }));
     } catch (_) {}
@@ -622,6 +688,10 @@
   PlaceTracker.prototype.setPlace = function (placeId) {
     this.placeId = placeId || 'gps';
     var preset = getPlace ? getPlace(this.placeId) : null;
+    // Identity is about to change: re-geocode and ignore answers still in flight
+    this.lastGeoPos = null;
+    this.geoInFlight = false;
+    this.geoSeq++;
     if (preset && !preset.isGps) {
       this.stopGps();
       this.gpsLocked = false;
@@ -631,7 +701,13 @@
       this.region = preset.region;
       this.terrain = preset.terrain;
       this.elevationM = preset.elevationM;
+      this.isUrban = preset.terrain === 'city';
+      this.fromPreset = true;
     } else {
+      if (this.fromPreset) {
+        this.name = 'Moje poloha';
+        this.fromPreset = false;
+      }
       this.startGps();
     }
   };
@@ -680,10 +756,12 @@
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : null;
     var self = this;
+    var seq = this.geoSeq;
     fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (json) {
         if (timer) clearTimeout(timer);
+        if (seq !== self.geoSeq) return;
         self.geoInFlight = false;
         if (!json) return;
         var a = json.address || {};
@@ -691,15 +769,8 @@
         if (city) {
           var prevName = self.name;
           self.name = city;
-          if (a.city || a.city_district || a.suburb || a.borough) {
-            self.terrain = 'city';
-          } else if (self.elevationM >= 600) {
-            self.terrain = 'mountains';
-          } else if (self.lat > 60 && self.elevationM < 60) {
-            self.terrain = 'coast';
-          } else {
-            self.terrain = 'valley';
-          }
+          self.isUrban = !!(a.city || a.city_district || a.suburb || a.borough);
+          self.terrain = self.deriveTerrain();
           if (prevName !== self.name) {
             self.identityChanged = true;
           }
@@ -708,7 +779,7 @@
       })
       .catch(function () {
         if (timer) clearTimeout(timer);
-        self.geoInFlight = false;
+        if (seq === self.geoSeq) self.geoInFlight = false;
       });
   };
 
@@ -716,12 +787,21 @@
     this.terrainOverride = terrain || null;
   };
 
+  PlaceTracker.prototype.deriveTerrain = function () {
+    if (this.isUrban) return 'city';
+    if (this.elevationM >= 600) return 'mountains';
+    if (this.lat > 60 && this.elevationM < 60) return 'coast';
+    return 'valley';
+  };
+
   PlaceTracker.prototype.getInfo = function (weatherElevationM) {
     var elev = this.elevationM;
     if (this.placeId === 'gps' && typeof weatherElevationM === 'number') {
-      elev = weatherElevationM;
-      this.elevationM = elev;
-      if (elev >= 600) this.terrain = 'mountains';
+      if (weatherElevationM !== elev) {
+        elev = weatherElevationM;
+        this.elevationM = elev;
+        this.terrain = this.deriveTerrain();
+      }
     }
     return {
       id: this.placeId,
@@ -758,6 +838,8 @@
     }
     if (this.mode === 'place') {
       this.placeTracker.setPlace(this.placeTracker.placeId);
+    } else if (this.mode === 'gps') {
+      this.gps.start(this.route.posAt(this.physics.distM));
     }
   }
 
@@ -862,7 +944,8 @@
     var placeInfo = null;
 
     if (isStationary) {
-      placeInfo = this.placeTracker.getInfo(this.weather.realWeather.elevationM);
+      placeInfo = this.placeTracker.getInfo(
+        this.weather.elevationNear(this.placeTracker.lat, this.placeTracker.lon));
       lat = placeInfo.lat;
       lon = placeInfo.lon;
       heading = 180; // Facing South horizon in stationary window
@@ -920,7 +1003,7 @@
       KZO.emit('tunnel', { inTunnel: inTunnel, tunnelName: tunnelName });
     }
 
-    this.weather.maybeFetch(lat, lon);
+    this.weather.maybeFetch(lat, lon, isStationary);
     var w = this.weather.get();
 
     var now = new Date();
