@@ -198,9 +198,22 @@
     this.wpCooldown = {};
   }
 
+  var REST_AFTER_MS = 12000;     // tak dlouho bez posunu znamená, že stojíme
+  var SETTLED_AFTER_MS = 300000; // po delším stání už nejde o zastávku na cestě, ale o místo
+
   GpsTracker.prototype.start = function (fallbackPos) {
     if (this.active) return;
     this.active = true;
+    this.hasFix = false;
+    this.accurate = false;
+    this.moving = false;
+    this.travelled = false;
+    this.stoppedAt = 0;
+    this.anchor = null;
+    this.ref = null;
+    this.prevFix = null;
+    this.speedMs = this.rawSpeedMs = 0;
+    this.lowSpeedSince = 0;
     this.lat = fallbackPos.lat;
     this.lon = fallbackPos.lon;
     this.heading = fallbackPos.heading || 0;
@@ -229,13 +242,63 @@
     }
   };
 
+  // Místo, na kterém stojíme. Dokud se nehneme, poloha se od něj neodchýlí.
+  GpsTracker.prototype.settle = function (c, accuracy, now) {
+    this.anchor = { lat: c.latitude, lon: c.longitude, accuracy: accuracy };
+    this.lat = c.latitude;
+    this.lon = c.longitude;
+    this.moving = false;
+    this.rawSpeedMs = 0;
+    this.lowSpeedSince = 0;
+    this.hasFix = true;
+    this.lastFixTime = now;
+    this.drSec = 0;
+    this.dr = null;
+  };
+
+  /** Rozhodne, zda jedeme. Šum polohy na místě nesmí obrazem pohnout. */
+  GpsTracker.prototype.updateMotion = function (c, accuracy, now) {
+    var here = { lat: c.latitude, lon: c.longitude };
+    var speed = typeof c.speed === 'number' && c.speed >= 0 ? c.speed : null;
+    if (!this.moving) {
+      var away = haversine(this.anchor, here);
+      if (!((speed !== null && speed > 3 && away > 15) || away > Math.max(80, 2 * accuracy))) return false;
+      this.moving = this.travelled = true;
+      this.ref = { lat: here.lat, lon: here.lon, time: now };
+    } else if ((speed !== null && speed > 3) || haversine(this.ref, here) > Math.max(30, accuracy)) {
+      this.ref = { lat: here.lat, lon: here.lon, time: now };
+    } else if (now - this.ref.time >= REST_AFTER_MS) {
+      this.stoppedAt = now;
+      this.settle(c, accuracy, now);
+      return false;
+    }
+    return true;
+  };
+
+  /** Stojíme někde delší dobu, nebo ještě nevíme kde. Zastávka na cestě se nepočítá. */
+  GpsTracker.prototype.isResting = function () {
+    if (!this.hasFix) return true;
+    return !this.moving && (!this.travelled || Date.now() - this.stoppedAt > SETTLED_AFTER_MS);
+  };
+
   GpsTracker.prototype.onFix = function (pos) {
     var c = pos.coords;
-    if (!c || (typeof c.accuracy === 'number' && c.accuracy > 100)) {
+    if (!c) return;
+    var accuracy = typeof c.accuracy === 'number' ? c.accuracy : 20;
+    var now = Date.now();
+
+    // Hrubá poloha (počítač, uvnitř budovy) poslouží, jen dokud nemáme přesnou
+    if (accuracy > 100) {
+      if (!this.accurate && accuracy <= 10000 && (!this.anchor || accuracy <= this.anchor.accuracy)) this.settle(c, accuracy, now);
+      return;
+    }
+    if (!this.accurate) {
+      this.accurate = true;
+      this.settle(c, accuracy, now);
+      this.prevFix = { lat: c.latitude, lon: c.longitude, time: now };
       return;
     }
 
-    var now = Date.now();
     var measuredMs = null;
 
     if (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) {
@@ -272,6 +335,15 @@
         var x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
         this.heading = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
       }
+    }
+
+    if (!this.updateMotion(c, accuracy, now)) {
+      this.lastFixTime = now;
+      this.rawSpeedMs = 0;
+      // Výrazně přesnější měření smí místo upřesnit
+      if (accuracy < this.anchor.accuracy * 0.6) this.settle(c, accuracy, now);
+      this.prevFix = { lat: c.latitude, lon: c.longitude, time: now };
+      return;
     }
 
     this.lat = c.latitude;
@@ -326,7 +398,12 @@
     var now = Date.now();
     var ageSec = (now - this.lastFixTime) / 1000;
 
-    if (ageSec <= 3) {
+    if (!this.moving) {
+      // Na místě telefon posílá polohu zřídka; mlčení tu není výpadek signálu
+      this.status = 'live';
+      this.drSec = 0;
+      this.speedMs = Math.max(0, this.speedMs - 2 * dt);
+    } else if (ageSec <= 3) {
       this.status = 'live';
       this.drSec = 0;
 
@@ -785,6 +862,32 @@
       });
   };
 
+  /** Převezme polohu, kterou sleduje někdo jiný, a doplní k ní jméno místa. */
+  PlaceTracker.prototype.follow = function (lat, lon) {
+    this.useDevice();
+    var moved = lat !== this.lat || lon !== this.lon || !this.gpsLocked;
+    this.lat = lat;
+    this.lon = lon;
+    this.region = lat > 60 ? 'is' : 'cz';
+    this.gpsLocked = true;
+    if (!moved && this.lastGeoPos) return;
+    this.maybeReverseGeocode();
+    this.saveCache();
+  };
+
+  /** Po vybraném místě se vrátí k poslední známé poloze zařízení. */
+  PlaceTracker.prototype.useDevice = function () {
+    if (this.placeId === 'gps' && !this.fromPreset) return;
+    this.placeId = 'gps';
+    this.fromPreset = false;
+    this.gpsLocked = false;
+    this.name = 'Moje poloha';
+    this.lastGeoPos = null;
+    this.geoInFlight = false;
+    this.geoSeq++;
+    this.loadCache();
+  };
+
   PlaceTracker.prototype.setTerrainOverride = function (terrain) {
     this.terrainOverride = terrain || null;
   };
@@ -841,9 +944,16 @@
     if (this.mode === 'place') {
       this.placeTracker.setPlace(this.placeTracker.placeId);
     } else if (this.mode === 'gps') {
-      this.gps.start(this.route.posAt(this.physics.distM));
+      this.startTravel();
     }
   }
+
+  // Do první polohy ukazujeme poslední známé místo
+  Telemetry.prototype.startTravel = function () {
+    this.placeTracker.stopGps();
+    this.placeTracker.useDevice();
+    this.gps.start({ lat: this.placeTracker.lat, lon: this.placeTracker.lon, heading: 0 });
+  };
 
   Telemetry.prototype.setMode = function (mode) {
     var nextMode = (mode === 'gps' || mode === 'place') ? mode : 'sim';
@@ -852,9 +962,7 @@
     this._startupWpEmitted = false;
 
     if (this.mode === 'gps') {
-      this.placeTracker.stopGps();
-      var pos = this.route.posAt(this.physics.distM);
-      this.gps.start(pos);
+      this.startTravel();
     } else if (this.mode === 'place') {
       this.gps.stop();
       this.placeTracker.setPlace(this.placeTracker.placeId);
@@ -978,6 +1086,15 @@
       drSec = this.gps.drSec;
       var proj = this.route.project(lat, lon);
       distM = proj.offM <= 20000 ? proj.distM : 0;
+      // Kdo stojí, má před sebou místo, ne cestu
+      if (this.gps.isResting()) {
+        if (this.gps.hasFix) this.placeTracker.follow(lat, lon);
+        isStationary = true;
+        placeInfo = this.placeTracker.getInfo(this.weather.elevationNear(lat, lon));
+        heading = 180;
+        speedMs = 0;
+        distM = 0;
+      }
     }
 
     var speedKmh = speedMs * 3.6;

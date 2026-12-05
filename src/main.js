@@ -16,9 +16,10 @@ KZO.PLACES.push(
   { id: 'zermatt', name: 'Zermatt', lat: 46.0207, lon: 7.7491, region: 'ch', terrain: 'mountains', elevationM: 1608 }
 );
 
-const defaults = { where: 'sim', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, visited: false, audio: 'deska', rhythm: 2, cinema: true };
+const defaults = { where: 'gps', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, sound: true, audio: 'deska', rhythm: 2, cinema: true };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch {}
+settings.where = 'gps'; // aplikace vždy začíná podle skutečné polohy; jízdu nanečisto i místa volí nastavení
 const save = () => { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} };
 
 function addCustomPlace(c) {
@@ -193,10 +194,10 @@ document.querySelectorAll('#seg-where button').forEach(b => (b.onclick = () => c
 document.querySelectorAll('#seg-side button').forEach(b => (b.onclick = () => { settings.side = Number(b.dataset.side); userAz = 0; save(); syncUi(); }));
 document.querySelectorAll('#seg-scale button').forEach(b => (b.onclick = () => { settings.scale = Number(b.dataset.scale); telemetry.setTimeScale(settings.scale); save(); syncUi(); }));
 $('sel-route').onchange = e => change({ routeId: e.target.value });
-$('sel-place').onchange = e => change({ placeId: e.target.value });
+$('sel-place').onchange = e => { placeAz = e.target.value === 'vik' ? 330 : 180; change({ placeId: e.target.value }); };
 $('sel-weather').onchange = e => { settings.weather = e.target.value; telemetry.setWeatherOverride(settings.weather === 'auto' ? null : settings.weather); save(); };
 $('rng-volume').oninput = e => { settings.volume = Number(e.target.value); setVolume(); save(); };
-document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async () => { settings.audio = b.dataset.audio; save(); await startAudio(); syncUi(); }));
+document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async () => { settings.audio = b.dataset.audio; settings.sound = true; save(); await startAudio(); syncUi(); }));
 document.querySelectorAll('#seg-rhythm button').forEach(b => (b.onclick = () => { settings.rhythm = Number(b.dataset.rhythm); save(); deska.setRhythm(settings.rhythm); syncUi(); }));
 $('btn-new').onclick = () => { refresh(); deska.start(); syncUi(); };
 $('chk-cinema').onchange = e => { settings.cinema = e.target.checked; save(); };
@@ -280,7 +281,7 @@ function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    if ($('sheet').hidden && $('welcome').hidden) { document.body.classList.add('idle'); document.activeElement?.blur(); }
+    if ($('sheet').hidden) { document.body.classList.add('idle'); document.activeElement?.blur(); }
   }, 7000);
 }
 ['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach(n => addEventListener(n, wake, { passive: true }));
@@ -310,11 +311,12 @@ $('btn-menu').onclick = () => toggleSheet();
 $('btn-close').onclick = () => toggleSheet(false);
 $('btn-play').onclick = () => { playing = !playing; syncUi(); };
 $('btn-sound').onclick = async () => {
-  if (audible()) await stopAudio();
-  else {
-    if (settings.audio === 'ticho') { settings.audio = 'deska'; save(); }
+  settings.sound = !audible();
+  if (settings.sound) {
+    if (settings.audio === 'ticho') settings.audio = 'deska';
     await startAudio();
-  }
+  } else await stopAudio();
+  save();
   syncUi();
 };
 $('btn-card').onclick = () => {
@@ -344,31 +346,32 @@ addEventListener('keydown', e => {
   else if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 });
 
-// --- Uvítání ----------------------------------------------------------------
+// --- Spuštění ---------------------------------------------------------------
 function begin() {
-  settings.visited = true;
-  $('welcome').hidden = true;
   apply();
   wake();
 }
-$('btn-last').hidden = !settings.visited;
-document.querySelectorAll('[data-start]').forEach(b => (b.onclick = () => {
-  const kind = b.dataset.start;
-  if (kind === 'here') Object.assign(settings, { where: 'place', placeId: 'gps' });
-  if (kind === 'sim') Object.assign(settings, { where: 'sim', routeId: 'olomouc-praha' });
-  if (kind === 'vik') { Object.assign(settings, { where: 'place', placeId: 'vik' }); placeAz = 330; }
-  telemetry.enableMotion();
-  requestWake();
-  begin();
-  startAudio();
-  setTimeout(syncUi, 300);
-}));
 
 let wakeLock = null;
 async function requestWake() {
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('welcome').hidden) requestWake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') requestWake(); });
+
+// Prohlížeč pustí zvuk až po dotyku, proto se spustí s prvním z nich
+const GESTURES = ['pointerup', 'touchend', 'keydown'];
+let unlocked = false;
+function unlock(e) {
+  if (unlocked) return;
+  unlocked = true;
+  GESTURES.forEach(n => removeEventListener(n, unlock, true));
+  requestWake();
+  // Ovládání zvuku si poradí samo, jinak by ho první dotyk hned zase vypnul
+  if (!settings.sound || e.target.closest?.('#btn-sound, #seg-audio')) return;
+  startAudio().then(syncUi);
+  syncUi();
+}
+GESTURES.forEach(n => addEventListener(n, unlock, true));
 
 let captionTimer = 0;
 function showCaption(text) {
@@ -379,13 +382,16 @@ function showCaption(text) {
   captionTimer = setTimeout(() => el.classList.remove('show'), 8000);
 }
 KZO.bus.addEventListener('waypoint', ({ detail }) => {
+  if (settings.where === 'gps' && !telemetry.gps.hasFix) return;
   if (settings.where === 'place' && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked) return;
   showCaption(detail.name);
 });
 
 /** Záběr od režie, pokud je zapnutá a obrazu se nikdo nedotýká. */
 function direct(state, dt, now) {
-  const free = settings.cinema && !compass && $('sheet').hidden && $('welcome').hidden && now - lastControl > WAIT * 1000;
+  // Kdo stojí tam, kde opravdu je, má mít obraz v klidu
+  const resting = state.mode === 'gps' && state.isStationary;
+  const free = settings.cinema && !compass && !resting && $('sheet').hidden && now - lastControl > WAIT * 1000;
   if (!free) { if (directing) takeOver(); return null; }
   const base = baseAz(state), layers = world.layers();
   const onRoute = !state.isStationary && (state.mode === 'sim' || state.route.project(state.lat, state.lon).offM < 3000);
@@ -418,7 +424,7 @@ function frame(now) {
   telemetry.physics.paused = !playing;
   const state = telemetry.update(dt);
 
-  const waitingGps = (state.mode === 'gps' && !telemetry.gps.hasFix) || (state.isStationary && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked);
+  const waitingGps = state.mode === 'gps' ? !telemetry.gps.hasFix : state.isStationary && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked;
   world.follow(state.lat, state.lon, !state.isStationary && moving, now);
 
   const shot = direct(state, dt, now);
@@ -489,6 +495,7 @@ function describe(scene, waitingGps, now) {
   if (!msg && waitingGps) msg = 'Čekám na polohu. Zatím ukazuji poslední známé místo.';
   if (!msg && world.error) msg = world.error + '. Zkusím to znovu.';
   $('notice').textContent = msg;
+  $('unlock').textContent = !unlocked && settings.sound && settings.audio !== 'ticho' ? 'Zvuk spustíte dotykem' : '';
 
   const solar = hourOverride ?? KZO.Sun.localSolarHour(st.lon, st.simDate);
   const minutes = Math.round(solar * 60) % 1440;
@@ -509,15 +516,11 @@ if (query.has('where')) {
   if (query.has('az')) placeAz = Number(query.get('az'));
   // Zadaná hloubka se drží, dokud se obrazu někdo nedotkne; do nastavení se to neukládá
   if (query.has('depth')) { depth = depthTarget = clamp(Number(query.get('depth')), -1, 1); lastControl = Infinity; }
-  begin();
-  if (query.has('pos')) { $('rng-pos').value = Number(query.get('pos')) * 1000; $('rng-pos').oninput({ target: $('rng-pos') }); }
-  playing = query.get('paused') !== '1';
-  syncUi();
-} else {
-  // Dokud uživatel nevybere, polohu nežádáme
-  if (telemetry.route.id !== settings.routeId) telemetry.setRoute(settings.routeId);
-  syncUi();
 }
+begin();
+if (query.has('pos')) { $('rng-pos').value = Number(query.get('pos')) * 1000; $('rng-pos').oninput({ target: $('rng-pos') }); }
+playing = query.get('paused') !== '1';
+syncUi();
 requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});

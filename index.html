@@ -21,6 +21,7 @@
     <p id="meta"></p>
     <p id="target"></p>
     <p id="notice" role="status"></p>
+    <p id="unlock"></p>
   </header>
 
   <nav id="depths" class="chrome" aria-label="Hloubka pohledu"></nav>
@@ -40,9 +41,9 @@
     <fieldset>
       <legend>Kam koukám</legend>
       <div class="seg" id="seg-where">
+        <button type="button" data-where="gps">Podle GPS</button>
         <button type="button" data-where="sim">Jízda nanečisto</button>
-        <button type="button" data-where="gps">Jedu (GPS)</button>
-        <button type="button" data-where="place">Stojím</button>
+        <button type="button" data-where="place">Jiné místo</button>
       </div>
       <div data-show="sim gps">
         <label>Trasa <select id="sel-route"></select></label>
@@ -89,7 +90,7 @@
     <fieldset>
       <legend>Obraz</legend>
       <label class="check"><input type="checkbox" id="chk-cinema"> Režie: obraz sám střídá záběry</label>
-      <p class="hint">Ujme se ho po 20 sekundách bez dotyku. Dotykem ho kdykoli převezmete.</p>
+      <p class="hint">Ujme se ho po 20 sekundách bez dotyku, dotykem ho kdykoli převezmete. Stojíte-li v režimu Podle GPS, zůstane v klidu.</p>
     </fieldset>
 
     <fieldset>
@@ -123,18 +124,6 @@
       <a href="./v1/">Předchozí verze aplikace</a>
     </p>
   </aside>
-
-  <div id="welcome">
-    <div>
-      <p class="eyebrow">Krajina za oknem</p>
-      <h2>Okno, které ví, kde je</h2>
-      <p>Skutečný obzor kolem vás, řez zemí pod vámi a průhled na druhou stranu planety. Táhněte dolů a ponořte se.</p>
-      <button type="button" data-start="here">Kde právě jsem</button>
-      <button type="button" data-start="sim">Vlakem z Olomouce do Prahy</button>
-      <button type="button" data-start="vik">Vzdálené okno: Vík na Islandu</button>
-      <button type="button" data-start="last" id="btn-last">Pokračovat</button>
-    </div>
-  </div>
 
   <script src="./core/bus.js"></script>
   <script src="./core/sun.js"></script>

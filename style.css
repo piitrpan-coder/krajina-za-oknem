@@ -34,6 +34,7 @@ body.idle #stage { cursor: none; }
 #status p { margin: 1px 0 0; color: var(--muted); font-size: 12.5px; }
 #status #target { color: var(--text); }
 #status #notice { color: #ffbd8a; }
+#status #unlock { color: var(--accent); }
 
 #depths { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 7px; }
 #dock {
@@ -69,16 +70,6 @@ input[type="range"] { width: 100%; height: 30px; accent-color: var(--accent); }
 .row input { flex: 1; min-width: 0; }
 .credits { margin-top: 18px; color: var(--muted); font-size: 11.5px; }
 a { color: var(--accent); }
-
-#welcome {
-  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 20px;
-  background: linear-gradient(180deg, rgba(4, 5, 10, 0.55), rgba(4, 5, 10, 0.93));
-}
-#welcome > div { display: flex; flex-direction: column; gap: 10px; width: min(430px, 100%); max-height: 100%; overflow-y: auto; }
-#welcome h2 { margin: 0; font-size: clamp(26px, 6vw, 38px); font-weight: 300; line-height: 1.15; }
-#welcome p { margin: 0 0 6px; color: var(--muted); }
-#welcome .eyebrow { margin: 0; color: var(--accent); font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; }
-#welcome button { min-height: 50px; text-align: left; padding: 0 18px; }
 
 @media (max-width: 640px) {
   #depths { top: auto; bottom: calc(66px + env(safe-area-inset-bottom)); right: 50%; transform: translateX(50%); flex-direction: row; gap: 4px; }

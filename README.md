@@ -30,7 +30,7 @@ Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastav
 
 ## Režie obrazu
 
-Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí a nízké slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
+Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí a nízké slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. V režimu *Podle GPS* režie při delším stání nezasahuje, obraz zůstává v klidu. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
 
 ## Zvuk
 
@@ -57,10 +57,12 @@ Se zhasnutým displejem hraje dál. Poloha z GPS se ale v tu chvíli nemusí obn
 
 ## Režimy
 
+- **Podle GPS** – tak aplikace vždy začíná. Stojíte-li, je obraz v klidu a ukazuje místo, kde jste; za jízdy se hýbe s vámi. Při výpadku signálu se poloha dopočítá po trati.
 - **Jízda nanečisto** – trasa běží sama (1×, 10×, 60×).
-- **Jedu (GPS)** – poloha z telefonu, při výpadku signálu dopočet po trati.
-- **Stojím** – vaše poloha, vybrané místo nebo vlastní souřadnice.
+- **Jiné místo** – vybrané místo nebo vlastní souřadnice.
 - **Držet jako průzor** – kompas a náklon telefonu řídí směr i hloubku.
+
+Aplikace nemá úvodní obrazovku. Zvuk spustí první dotyk, dřív ho prohlížeč nepustí; kdo ho vypne, tomu zůstane vypnutý i příště.
 
 ## Data a offline
 
