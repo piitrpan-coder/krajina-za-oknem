@@ -8,3 +8,4 @@ android/app/build/
 android/capacitor-cordova-android-plugins/build/
 *.log
 __pycache__/
+docs/v2/deska/*.m4a

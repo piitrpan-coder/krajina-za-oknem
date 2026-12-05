@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deska – cesta s přechody</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; max-width: 720px; margin-inline: auto; background: #04050a; color: #eee8da; font: 15px/1.5 "Avenir Next", Roboto, sans-serif; }
+  h1 { margin: 0; font-weight: 300; }
+  p { margin: 0; color: #aca593; }
+  select, button { min-height: 48px; padding: 0 14px; font: inherit; color: inherit; background: #12141f; border: 1px solid #333747; border-radius: 10px; cursor: pointer; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .row { display: flex; gap: 8px; } .row button { flex: 1; }
+  #bar { position: relative; display: flex; height: 44px; border-radius: 8px; overflow: hidden; cursor: pointer; }
+  #bar div { display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 12px; white-space: nowrap; border-right: 1px solid #04050a; }
+  #cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff6df; left: 0; }
+  #now { font-size: 26px; color: #eee8da; font-weight: 300; }
+</style>
+</head>
+<body>
+  <p>Deska · plynulé přechody</p>
+  <h1>Olomouc – Česká Třebová</h1>
+  <p>Asi 38 minut jízdy stlačených do šesti. Déšť a brzký soumrak jsou pro ukázku vymyšlené.</p>
+  <label>Rytmus <select id="rhythm"><option value="0">žádný</option><option value="1">jemný</option><option value="2" selected>plný</option></select></label>
+  <p id="now" role="status">Připraveno</p>
+  <p id="next">&nbsp;</p>
+  <div id="bar" aria-label="Průběh skladby, klepnutím skočíte"></div>
+  <div class="row">
+    <button type="button" id="play">▶ Hrát</button>
+    <button type="button" id="jump">K dalšímu přechodu</button>
+  </div>
+  <script type="module">
+    import { composeJourney } from '../../../src/deska/journey.js';
+    import { LivePlayer } from '../../../src/deska/live.js';
+    const $ = id => document.getElementById(id);
+    const COLOR = { smycky: '#3d5a80', koleje: '#8a5a34', mlha: '#4f7266', hlubina: '#3a2f55' };
+    const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const data = await (await fetch('./cesta-olomouc-trebova.json')).json();
+    let piece, player;
+
+    function build() {
+      player?.stop();
+      piece = composeJourney(data, { rhythm: Number($('rhythm').value) });
+      player = new LivePlayer(piece);
+      $('bar').replaceChildren(...piece.sections.map(s => {
+        const d = document.createElement('div');
+        d.style.flex = s.to - s.from; d.style.background = COLOR[s.style]; d.title = s.name; d.textContent = s.to - s.from < 30 ? '↑' : s.name;
+        return d;
+      }), Object.assign(document.createElement('span'), { id: 'cursor' }));
+    }
+    $('rhythm').onchange = () => { const at = player.position, on = player.playing; build(); if (on) player.start(at); };
+    $('play').onclick = () => (player.playing ? player.stop() : player.start(0));
+    $('jump').onclick = () => {
+      const next = piece.sections.find(s => s.from > player.position + 14);
+      player.start(next ? next.from - 12 : 0);
+    };
+    $('bar').onclick = e => { const r = $('bar').getBoundingClientRect(); player.start(((e.clientX - r.left) / r.width) * piece.duration); };
+
+    setInterval(() => {
+      const t = player.position, on = player.playing;
+      $('play').textContent = on ? '■ Zastavit' : '▶ Hrát';
+      $('cursor').style.left = `${Math.min(100, (t / piece.duration) * 100)}%`;
+      const i = Math.max(0, piece.sections.findIndex(s => t < s.to)), s = piece.sections[i], n = piece.sections[i + 1];
+      const station = [...data.stations].reverse().find(x => x.at * piece.duration <= t);
+      $('now').textContent = on ? `${s.name} · ${clock(t)}` : 'Připraveno';
+      $('next').textContent = !on ? ' ' : `za stanicí ${station.name}` + (n ? ` · za ${Math.ceil(n.from - t)} s ${n.watershed ? 'rozvodí, nová tónina' : n.name}` : ' · závěr');
+    }, 250);
+    build();
+  </script>
+</body>
+</html>

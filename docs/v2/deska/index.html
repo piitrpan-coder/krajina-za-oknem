@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deska – ukázky</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; max-width: 640px; margin-inline: auto; background: #04050a; color: #eee8da; font: 15px/1.5 "Avenir Next", Roboto, sans-serif; }
+  h1 { margin: 0; font-weight: 300; }
+  p { margin: 0; color: #aca593; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  select, input, button { min-height: 48px; font: inherit; color: inherit; background: #12141f; border: 1px solid #333747; border-radius: 10px; cursor: pointer; }
+  audio { width: 100%; }
+</style>
+</head>
+<body>
+  <p>Deska · elektronické ukázky</p>
+  <h1>Čtyři podoby jedné krajiny</h1>
+  <label>Styl <select id="style"></select></label>
+  <label>Varianta <input type="number" id="seed" value="7" min="1"></label>
+  <button type="button" id="go">Složit skladbu</button>
+  <p id="state" role="status"></p>
+  <audio id="player" controls hidden></audio>
+  <script type="module">
+    import { STYLES } from '../../../src/deska/composer.js';
+    import { render, wav } from '../../../src/deska/render.js';
+    const $ = id => document.getElementById(id);
+    for (const [id, s] of Object.entries(STYLES)) $('style').add(new Option(s.name, id));
+    $('go').onclick = async () => {
+      $('go').disabled = true;
+      $('state').textContent = 'Skládám…';
+      try {
+        const style = $('style').value;
+        const data = await (await fetch(`./${STYLES[style].data}.json`)).json();
+        const { buffer } = await render(data, style, Number($('seed').value) || 1);
+        $('player').src = URL.createObjectURL(wav(buffer));
+        $('player').hidden = false;
+        $('state').textContent = 'Hotovo. Spusťte přehrávání.';
+      } catch (err) {
+        $('state').textContent = 'Nepodařilo se: ' + err.message;
+      }
+      $('go').disabled = false;
+    };
+  </script>
+</body>
+</html>
