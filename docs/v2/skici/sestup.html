@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Krajina za oknem 2 – sestup</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#05060a;color:#eee8da;font:13px "Avenir Next",Roboto,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+  #depth{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px}
+  button{font:inherit;color:inherit;background:rgba(14,16,23,.8);border:1px solid #333845;border-radius:9px;padding:9px 12px;cursor:pointer}
+  button.on{border-color:#e8b04a;color:#e8b04a}
+  footer{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:10px 18px;flex-wrap:wrap;align-items:center;background:rgba(10,11,16,.8);padding:10px 12px;border-radius:12px}
+  label{display:flex;gap:8px;align-items:center}
+  input[type=range]{width:170px;accent-color:#e8b04a}
+  @media (max-width:600px){#depth{top:92px;left:12px;right:12px;transform:none;flex-direction:row;justify-content:center;gap:6px}button{padding:8px 9px}input[type=range]{width:96px}footer{gap:8px 12px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<nav id="depth" aria-label="Hloubka pohledu"></nav>
+<footer>
+  <button id="play">▶ Jet</button>
+  <label>Trasa <input id="pos" type="range" min="0" max="1000" step="any" value="300"></label>
+  <label>Hodina <input id="hour" type="range" min="0" max="24" step="0.1"></label>
+  <button id="side">Okno vlevo</button>
+  <label>Hloubka <input id="deep" type="range" min="0" max="1" step="any" value="0"></label>
+</footer>
+<script src="../../../js/sun.js"></script>
+<script src="../../../js/routes.js"></script>
+<script src="data.js"></script>
+<script src="sestup-data.js"></script>
+<script>
+'use strict';
+const S = window.SESTUP, D = window.DATA, Sun = window.KZO.Sun, route = window.KZO.getRoute('olomouc-praha');
+const RAD = Math.PI / 180, R = 6371;
+const $ = id => document.getElementById(id), cv = $('c'), g = cv.getContext('2d');
+const CITIES = [['Brno', 49.195, 16.608], ['Vídeň', 48.208, 16.373], ['Řím', 41.9, 12.5], ['Reykjavík', 64.147, -21.943], ['Káhira', 30.04, 31.24], ['Kapské Město', -33.92, 18.42], ['Dillí', 28.61, 77.21], ['Peking', 39.9, 116.4], ['Tokio', 35.68, 139.69], ['Singapur', 1.35, 103.82], ['Sydney', -33.87, 151.21], ['Auckland', -36.85, 174.76], ['Havaj', 21.3, -157.86], ['San Francisco', 37.77, -122.42], ['New York', 40.71, -74.01], ['Mexiko', 19.43, -99.13], ['Rio', -22.9, -43.17], ['Buenos Aires', -34.6, -58.38], ['Dakar', 14.7, -17.45]];
+const STOPS = [['Obzor', 0], ['Řez', 0.3], ['Průhled', 0.66], ['Pod nohama', 1]];
+
+let W, H, F, depth = 0, target = 0, side = -1, userAz = 0, az = null, pitch = 0, playing = false, last = 0;
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+const wrap = d => ((d + 540) % 360) - 180;
+function keyframes(k, s) {
+  for (let i = 1; i < k.length; i++) if (s <= k[i][0]) return mix(k[i - 1][1], k[i][1], smooth(k[i - 1][0], k[i][0], s));
+  return k[k.length - 1][1];
+}
+
+function bearing(a, b, c, d) {
+  const y = Math.sin((d - b) * RAD) * Math.cos(c * RAD);
+  const x = Math.cos(a * RAD) * Math.sin(c * RAD) - Math.sin(a * RAD) * Math.cos(c * RAD) * Math.cos((d - b) * RAD);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+// Straight line from the observer through the planet to a surface point
+function through(o, lat, lon) {
+  const h = Math.sin((lat - o.lat) * RAD / 2) ** 2 + Math.cos(o.lat * RAD) * Math.cos(lat * RAD) * Math.sin((lon - o.lon) * RAD / 2) ** 2;
+  const sigma = 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  return { az: bearing(o.lat, o.lon, lat, lon), alt: -sigma / 2 / RAD, chord: 2 * R * Math.sin(sigma / 2) };
+}
+// The opposite direction: which surface point lies along a ray pointing below the horizon
+function exitPoint(o, a, alt) {
+  const sigma = -2 * alt * RAD, p = o.lat * RAD, t = a * RAD;
+  const lat = Math.asin(clamp(Math.sin(p) * Math.cos(sigma) + Math.cos(p) * Math.sin(sigma) * Math.cos(t), -1, 1));
+  const lon = o.lon * RAD + Math.atan2(Math.sin(t) * Math.sin(sigma) * Math.cos(p), Math.cos(sigma) - Math.sin(p) * Math.sin(lat));
+  return { lat: lat / RAD, lon: wrap(lon / RAD), chord: 2 * R * Math.sin(sigma / 2) };
+}
+function project(a, alt) {
+  const d = (a - az) * RAD, e = alt * RAD, p = pitch * RAD;
+  const x = Math.cos(e) * Math.sin(d), y0 = Math.sin(e), z0 = Math.cos(e) * Math.cos(d);
+  const y = y0 * Math.cos(p) - z0 * Math.sin(p), z = z0 * Math.cos(p) + y0 * Math.sin(p);
+  return z < 0.2 ? null : [W / 2 + F * x / z, H / 2 - F * y / z];
+}
+function text(s, x, y, color = '#eee8da', size = 13, align = 'center') {
+  g.fillStyle = color; g.font = size + 'px "Avenir Next",Roboto,sans-serif'; g.textAlign = align;
+  g.shadowColor = '#000'; g.shadowBlur = 5; g.fillText(s, x, y); g.shadowBlur = 0;
+}
+function path(pts, color, width = 1) {
+  g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+  let pen = null;
+  for (const p of pts) {
+    if (!p) { pen = null; continue; }
+    if (pen && Math.hypot(p[0] - pen[0], p[1] - pen[1]) < 250) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]);
+    pen = p;
+  }
+  g.stroke();
+}
+
+const metres = () => $('pos').value / 1000 * route.lengthM;
+const when = () => Sun.dateForLocalHour(new Date(), +$('hour').value);
+const observer = () => route.posAt(metres());
+
+// Everything on the far side, recomputed only when we move 4 km or the hour changes
+let cacheKey = '', far = null;
+function farSide() {
+  const i = Math.round(metres() / 4000), key = i + '/' + $('hour').value;
+  if (key === cacheKey) return far;
+  cacheKey = key;
+  const o = route.posAt(i * 4000), t = when();
+  far = {
+    dots: S.dots.map(([lat, lon]) => ({ ...through(o, lat, lon), day: Sun.position(lat, lon, t).altitude })),
+    coast: S.coast.map(r => r.map(p => p && through(o, p[0], p[1]))),
+    cities: CITIES.map(([name, lat, lon]) => ({ name, ...through(o, lat, lon) }))
+  };
+  return far;
+}
+
+const isLand = (lat, lon) => S.dots.some(d => Math.abs(d[0] - lat) < 0.9 && Math.abs(wrap(d[1] - lon)) * Math.cos(lat * RAD) < 0.9);
+
+function skylineAt(band, a) {
+  const f = metres() / 4000, i = Math.min(S.stops.length - 2, Math.floor(f)), t = clamp(f - i);
+  const k = (((a % 360) + 360) % 360) / 2, j = Math.floor(k), u = k - j;
+  const at = s => mix(S.stops[s].sky[band][j % 180], S.stops[s].sky[band][(j + 1) % 180], u);
+  return mix(at(i), at(i + 1), t);
+}
+
+function skyColors(alt) {
+  const k = [[-14, [4, 6, 16], [12, 16, 36]], [-5, [14, 24, 60], [150, 82, 110]], [2, [44, 66, 128], [240, 150, 90]], [16, [78, 138, 214], [190, 216, 236]]];
+  let i = 1; while (i < k.length - 1 && alt > k[i][0]) i++;
+  const t = clamp((alt - k[i - 1][0]) / (k[i][0] - k[i - 1][0]));
+  return [1, 2].map(n => k[i - 1][n].map((v, c) => Math.round(mix(v, k[i][n][c], t))));
+}
+
+function draw() {
+  const o = observer(), sun = Sun.position(o.lat, o.lon, when());
+  const solid = 1 - 0.93 * smooth(0.14, 0.55, depth);
+  const globe = smooth(0.34, 0.68, depth);
+  const ex = mix(4, 1, smooth(0.05, 0.5, depth));
+  g.fillStyle = '#05060a'; g.fillRect(0, 0, W, H);
+
+  // Sky above the mathematical horizon
+  const hz = project(az, 0), hzY = hz ? hz[1] : -H;
+  if (hzY > 0) {
+    const [zen, hor] = skyColors(sun.altitude);
+    const sky = g.createLinearGradient(0, hzY - H * 0.8, 0, hzY);
+    sky.addColorStop(0, `rgb(${zen})`); sky.addColorStop(1, `rgb(${hor})`);
+    g.fillStyle = sky; g.fillRect(0, 0, W, hzY + 1);
+  }
+
+  // The far side of the planet
+  if (globe > 0.01) {
+    const f = farSide();
+    for (const d of f.dots) {
+      const p = project(d.az, d.alt);
+      if (!p || p[0] < -5 || p[0] > W + 5 || p[1] < -5 || p[1] > H + 5) continue;
+      const r = 1.2 + (1 - d.chord / (2 * R)) * 2.6;
+      g.fillStyle = d.day > 0 ? `rgba(236,180,92,${0.75 * globe})` : d.day > -12 ? `rgba(176,104,140,${0.6 * globe})` : `rgba(78,108,168,${0.6 * globe})`;
+      g.fillRect(p[0] - r / 2, p[1] - r / 2, r, r);
+    }
+    for (const ring of f.coast) path(ring.map(c => c && project(c.az, c.alt)), `rgba(238,232,218,${0.42 * globe})`, 1);
+  }
+
+  // The sun keeps shining under our feet after it sets
+  if (sun.altitude < 0 && depth > 0.2) {
+    const p = project(sun.azimuth, sun.altitude);
+    if (p) {
+      const glow = g.createRadialGradient(p[0], p[1], 2, p[0], p[1], 90);
+      glow.addColorStop(0, `rgba(255,214,130,${globe})`); glow.addColorStop(1, 'rgba(255,180,80,0)');
+      g.fillStyle = glow; g.beginPath(); g.arc(p[0], p[1], 90, 0, 7); g.fill();
+      text('Slunce, ' + Math.round(-sun.altitude) + '° pod obzorem', p[0], p[1] + 26, `rgba(255,226,170,${globe})`);
+    }
+  } else if (sun.altitude >= 0) {
+    const p = project(sun.azimuth, sun.altitude * ex);
+    if (p) { g.fillStyle = `rgba(255,224,160,${solid})`; g.beginPath(); g.arc(p[0], p[1], 14, 0, 7); g.fill(); }
+  }
+
+  // Real skyline; it turns transparent as we look through it
+  if (depth < 0.9) {
+    const colors = ['40,46,64', '58,64,88', '92,100,130', '136,142,170'];
+    const night = mix(0.35, 1, smooth(-10, 6, sun.altitude));
+    for (let band = 3; band >= 0; band--) {
+      const pts = [];
+      for (let d = -104; d <= 104; d += 1) { const p = project(az + d, skylineAt(band, az + d) * ex); if (p) pts.push(p); }
+      if (pts.length < 2) continue;
+      const rgb = colors[3 - band].split(',').map(v => Math.round(v * night));
+      g.fillStyle = `rgba(${rgb},${band === 0 ? solid : solid * 0.92})`;
+      g.beginPath(); g.moveTo(pts[0][0], H + 20); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(pts[pts.length - 1][0], H + 20); g.fill();
+      if (depth > 0.2) path(pts, `rgba(230,225,215,${0.35 * (1 - smooth(0.6, 0.9, depth))})`);
+    }
+  }
+
+  drawSection(smooth(0.08, 0.27, depth) * (1 - smooth(0.4, 0.58, depth)));
+
+  // Places on the far side
+  if (globe > 0.2) {
+    const placed = [];
+    for (const c of farSide().cities) {
+      const p = project(c.az, c.alt);
+      if (!p || p[0] < 40 || p[0] > W - 40 || p[1] < (W <= 600 ? 150 : 40) || p[1] > H - (W <= 600 ? 170 : 90)) continue;
+      let y = p[1]; while (placed.some(q => Math.abs(q[0] - p[0]) < 130 && Math.abs(q[1] - y) < 34)) y += 34;
+      placed.push([p[0], y]);
+      g.fillStyle = `rgba(255,248,228,${globe})`; g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fill();
+      path([p, [p[0], y]], 'rgba(255,255,255,.25)');
+      text(c.name, p[0], y - 10, `rgba(255,248,228,${globe})`, 15);
+      text(Math.round(c.chord).toLocaleString('cs') + ' km skrz', p[0], y + 17, `rgba(180,172,155,${globe})`, 11);
+    }
+  }
+
+  if (depth < 0.5) for (const [a, n] of [[0, 'S'], [45, 'SV'], [90, 'V'], [135, 'JV'], [180, 'J'], [225, 'JZ'], [270, 'Z'], [315, 'SZ']]) {
+    const p = project(a, 13); if (p && p[1] > 20) text(n, p[0], p[1], `rgba(255,255,255,${0.5 * (1 - depth * 2)})`, 15);
+  }
+
+  // Where we are, and what the centre of the view leads to
+  const next = route.points.find(p => p.distM > metres() + 50) || route.points[route.points.length - 1];
+  text((metres() / 1000).toFixed(0) + ' km · další ' + next.name, 16, 28, '#eee8da', 16, 'left');
+  if (pitch < -3 && depth > 0.45) {
+    const e = exitPoint(o, az, pitch);
+    const t = Sun.position(e.lat, e.lon, when()).altitude;
+    const coord = Math.abs(e.lat).toFixed(0) + '° ' + (e.lat < 0 ? 'j. š.' : 's. š.') + ' ' + Math.abs(e.lon).toFixed(0) + '° ' + (e.lon < 0 ? 'z. d.' : 'v. d.');
+    path([[W / 2 - 12, H / 2], [W / 2 + 12, H / 2]], '#fff'); path([[W / 2, H / 2 - 12], [W / 2, H / 2 + 12]], '#fff');
+    text('uprostřed pohledu: ' + (isLand(e.lat, e.lon) ? 'pevnina' : 'oceán') + ' ' + coord, 16, 50, '#cfc8b6', 13, 'left');
+    text(Math.round(e.chord).toLocaleString('cs') + ' km skrz Zemi · tam je ' + (t > 0 ? 'den' : t > -12 ? 'soumrak' : 'noc'), 16, 69, '#cfc8b6', 13, 'left');
+  }
+}
+
+function drawSection(a) {
+  if (a < 0.01) return;
+  const m = metres(), span = 40000, top = mix(H * 0.9, H * 0.38, smooth(0.1, 0.5, depth));
+  // Looking out of the left window, the direction of travel is on the right
+  const dir = -side;
+  const height = d => {
+    const i = clamp(Math.floor(d / 400), 0, D.profile.length - 2), p = D.profile[i], q = D.profile[i + 1];
+    return mix(p[1], q[1], clamp((d - p[0]) / (q[0] - p[0])));
+  };
+  const X = d => W / 2 + dir * (d - m) / span * W, Y = h => top - (h - height(m)) * H * 0.0009;
+  const pts = [];
+  for (let x = -4; x <= W + 4; x += 4) pts.push([x, Y(height(clamp(m + dir * (x - W / 2) / W * span, 0, route.lengthM)))]);
+  const soil = g.createLinearGradient(0, top - 60, 0, H);
+  soil.addColorStop(0, `rgba(104,82,60,${a})`); soil.addColorStop(0.35, `rgba(60,46,40,${a * 0.9})`); soil.addColorStop(1, `rgba(20,16,20,${a * 0.2})`);
+  g.fillStyle = soil; g.beginPath(); g.moveTo(-4, H); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(W + 4, H); g.fill();
+  path(pts, `rgba(240,214,170,${a})`, 1.5);
+  for (const p of route.points) {
+    const x = X(p.distM); if (x < -60 || x > W + 60) continue;
+    const y = Y(height(p.distM)); path([[x, y], [x, y - 34]], `rgba(200,190,170,${a})`); text(p.name, x, y - 41, `rgba(238,232,218,${a})`, 12);
+    if (p.name.startsWith('Třebovice')) { path([[x, y], [x, H]], `rgba(130,200,240,${a * 0.8})`, 2); text('hlavní evropské rozvodí', x, y - 60, `rgba(150,215,255,${a})`, 12); }
+  }
+  for (const t of route.tunnels) {
+    const x1 = X(t.startM), x2 = X(t.endM); if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > W) continue;
+    g.fillStyle = `rgba(232,176,74,${a})`; g.fillRect(Math.min(x1, x2), Y(height((t.startM + t.endM) / 2)) + 9, Math.max(4, Math.abs(x2 - x1)), 5);
+  }
+  g.fillStyle = `rgba(255,248,228,${a})`; g.beginPath(); g.arc(W / 2, Y(height(m)) - 5, 5, 0, 7); g.fill();
+  text(Math.round(height(m)) + ' m n. m.', W / 2, Y(height(m)) + 52, `rgba(255,248,228,${a})`, 24);
+}
+
+function frame(now) {
+  const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
+  if (playing) $('pos').value = (+$('pos').value + dt * 2.5) % 1000;
+  const ease = 1 - Math.exp(-dt * 4);
+  depth += (target - depth) * ease;
+  pitch = keyframes([[0, 5], [0.3, -7], [0.66, -30], [1, -89.9]], depth);
+  // The view is fixed to the train window, so every bend turns the whole planet
+  const want = observer().heading + side * 90 + userAz;
+  az = az === null ? want : az + wrap(want - az) * (1 - Math.exp(-dt * 1.4));
+  document.querySelectorAll('#depth button').forEach(b => b.classList.toggle('on', Math.abs(target - b.dataset.s) < 0.08));
+  draw();
+  requestAnimationFrame(frame);
+}
+
+const setDepth = v => { target = clamp(v); $('deep').value = target; };
+for (const [name, s] of STOPS) { const b = document.createElement('button'); b.textContent = name; b.dataset.s = s; b.onclick = () => setDepth(s); $('depth').append(b); }
+$('deep').oninput = () => target = +$('deep').value;
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '❚❚ Stát' : '▶ Jet'; };
+$('side').onclick = () => { side = -side; userAz = 0; $('side').textContent = side < 0 ? 'Okno vlevo' : 'Okno vpravo'; };
+let drag = null;
+cv.onpointerdown = e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); };
+cv.onpointerup = cv.onpointercancel = () => drag = null;
+cv.onpointermove = e => {
+  if (!drag) return;
+  const dx = e.clientX - drag[0];
+  userAz = wrap(userAz - dx * 0.18); az -= dx * 0.18;
+  setDepth(target - (e.clientY - drag[1]) / (H * 0.9));
+  drag = [e.clientX, e.clientY];
+};
+addEventListener('wheel', e => setDepth(target + e.deltaY * 0.0007), { passive: true });
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowDown') setDepth(target + 0.08);
+  if (e.key === 'ArrowUp') setDepth(target - 0.08);
+});
+function resize() {
+  const r = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; F = Math.max(W, H) * 0.62;
+  cv.width = W * r; cv.height = H * r; g.setTransform(r, 0, 0, r, 0, 0);
+}
+addEventListener('resize', resize);
+// URL parameters make individual states reproducible: ?depth=0.3&pos=300&hour=17
+const q = new URLSearchParams(location.search), nowH = Sun.localClockHour(new Date());
+$('hour').value = q.get('hour') ?? nowH.toFixed(1);
+if (q.has('pos')) $('pos').value = q.get('pos');
+if (q.has('depth')) { depth = +q.get('depth'); setDepth(depth); }
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

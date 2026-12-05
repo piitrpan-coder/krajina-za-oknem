@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Krajina za oknem 2 – skici</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#07080b;color:#e9e3d6;font:13px "Avenir Next",Roboto,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+  header,footer{position:fixed;left:12px;right:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;z-index:2}
+  header{top:12px}
+  footer{bottom:12px;background:rgba(10,11,15,.82);padding:10px 12px;border-radius:12px}
+  button,select{font:inherit;color:inherit;background:#14161d;border:1px solid #333845;border-radius:8px;padding:8px 12px;cursor:pointer}
+  button.on{border-color:#e8b04a;color:#e8b04a}
+  label{display:flex;gap:6px;align-items:center}
+  input[type=range]{width:180px;accent-color:#e8b04a}
+  #note{position:fixed;left:16px;top:62px;text-shadow:0 0 6px #000,0 0 3px #000;max-width:min(520px,80vw);color:#aaa493;line-height:1.5;z-index:1;pointer-events:none}
+  #note b{color:#e9e3d6;font-size:17px;display:block;font-weight:500}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header id="tabs"></header>
+<div id="note"></div>
+<footer>
+  <label data-for="pruzor kruh cas">Místo <select id="place"></select></label>
+  <label data-for="rez partitura">Poloha na trati <input id="pos" type="range" min="0" max="1000" value="330"></label>
+  <label data-for="pruzor kruh">Hodina <input id="hour" type="range" min="0" max="24" step="0.25" value="17"></label>
+  <label data-for="cas">Hladina <input id="sea" type="range" min="0" max="600" value="330"></label>
+  <button data-for="rez partitura" id="play">▶ Jet</button>
+  <button data-for="partitura" id="snd">Zvuk</button>
+</footer>
+<script src="data.js"></script>
+<script src="../../../js/sun.js"></script>
+<script>
+'use strict';
+const D = window.DATA, Sun = window.KZO.Sun, RAD = Math.PI / 180, R = 6371;
+const cv = document.getElementById('c'), g = cv.getContext('2d'), $ = id => document.getElementById(id);
+const total = D.profile[D.profile.length - 1][0];
+let W, H, view = 'pruzor', look = { az: 82, pitch: -26 }, playing = false, audio = null;
+
+const VIEWS = {
+  pruzor: ['Průzor Zemí', 'Odvážný návrh. Okno nekončí obzorem: díváte se skrz planetu. Tečky jsou povrch Země z druhé strany, teplé tam, kde je právě den. Táhněte pro rozhlédnutí. Směry a vzdálenosti jsou spočítané, pevniny zatím chybí.'],
+  rez: ['Řez', 'Co je pod vámi. Výšky z reliéfu podél přímek mezi stanicemi, takže mezi nimi neodpovídají skutečné trati. Svislé měřítko je silně zvětšené.'],
+  kruh: ['Kruh', 'Celý obzor najednou. Tři prstence: do 3 km, do 12 km, do 45 km. Výšky kopců jsou zvětšené. Vně leží to, co je schované za nimi.'],
+  cas: ['Vrstvy času', 'Dnešní skutečný reliéf 30 × 30 km. Hladina je jen ilustrace nápadu: nejde o rekonstrukci pravěkého moře, ta by potřebovala geologická data.'],
+  partitura: ['Partitura', 'Krajina jako noty. Linka reliéfu hraje, svislá čára je přítomnost. Zapněte zvuk a jízdu.']
+};
+const FAR = [['Brno', 49.195, 16.608], ['Praha', 50.083, 14.435], ['Vídeň', 48.208, 16.373], ['Sněžka', 50.736, 15.740], ['Lysá hora', 49.546, 18.447], ['Gerlach', 49.164, 20.134], ['Krakov', 50.062, 19.937]];
+const WORLD = [...FAR.slice(0, 3), ['Reykjavík', 64.147, -21.943], ['Vík', 63.419, -19.006], ['Řím', 41.9, 12.5], ['Káhira', 30.04, 31.24], ['Kapské Město', -33.92, 18.42], ['Dillí', 28.61, 77.21], ['Peking', 39.9, 116.4], ['Tokio', 35.68, 139.69], ['Sydney', -33.87, 151.21], ['Auckland', -36.85, 174.76], ['New York', 40.71, -74.01], ['Rio', -22.9, -43.17], ['Havaj', 21.3, -157.86], ['Severní pól', 90, 0], ['Jižní pól', -90, 0]];
+
+D.places.forEach((p, i) => $('place').add(new Option(p.name, i)));
+const place = () => D.places[$('place').value | 0];
+const date = () => Sun.dateForLocalHour(new Date(), +$('hour').value);
+
+function bearing(a, b, c, d) {
+  const y = Math.sin((d - b) * RAD) * Math.cos(c * RAD);
+  const x = Math.cos(a * RAD) * Math.sin(c * RAD) - Math.sin(a * RAD) * Math.cos(c * RAD) * Math.cos((d - b) * RAD);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+function arc(a, b, c, d) {
+  const h = Math.sin((c - a) * RAD / 2) ** 2 + Math.cos(a * RAD) * Math.cos(c * RAD) * Math.sin((d - b) * RAD / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function text(s, x, y, color = '#e9e3d6', size = 12, align = 'center') {
+  g.fillStyle = color; g.font = size + 'px "Avenir Next",Roboto,sans-serif'; g.textAlign = align; g.fillText(s, x, y);
+}
+function line(pts, color, width = 1) {
+  g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+}
+function dot(x, y, r, color) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+
+// --- Průzor Zemí ---
+// Direction from the observer straight through the planet to a point on its surface
+function through(o, lat, lon) {
+  const s = arc(o.lat, o.lon, lat, lon);
+  return { az: bearing(o.lat, o.lon, lat, lon), alt: -s / 2 / RAD, chord: 2 * R * Math.sin(s / 2), surface: R * s };
+}
+function project(az, alt) {
+  const a = (az - look.az) * RAD, e = alt * RAD, p = look.pitch * RAD;
+  const x = Math.cos(e) * Math.sin(a), y0 = Math.sin(e), z0 = Math.cos(e) * Math.cos(a);
+  const y = y0 * Math.cos(p) - z0 * Math.sin(p), z = z0 * Math.cos(p) + y0 * Math.sin(p);
+  if (z < 0.25) return null;
+  const f = Math.max(W, H) * 0.62;
+  return [W / 2 + f * x / z, H / 2 - f * y / z];
+}
+let globeKey = '', globe = [];
+function drawPruzor() {
+  const o = place(), key = o.name + $('hour').value;
+  if (key !== globeKey) {
+    globeKey = key; globe = [];
+    const when = date();
+    for (let lat = -87; lat <= 87; lat += 3) {
+      const step = 3 / Math.max(0.15, Math.cos(lat * RAD));
+      for (let lon = -180; lon < 180; lon += step) globe.push({ ...through(o, lat, lon), sun: Sun.position(lat, lon, when).altitude });
+    }
+  }
+  const grid = [];
+  for (let lat = -60; lat <= 60; lat += 30) grid.push(Array.from({ length: 181 }, (_, i) => [lat, -180 + i * 2]));
+  for (let lon = -180; lon < 180; lon += 30) grid.push(Array.from({ length: 87 }, (_, i) => [-86 + i * 2, lon]));
+  for (const path of grid) {
+    let seg = [];
+    for (const [lat, lon] of path) {
+      const t = through(o, lat, lon), p = project(t.az, t.alt);
+      if (p && (!seg.length || Math.hypot(p[0] - seg[seg.length - 1][0], p[1] - seg[seg.length - 1][1]) < 300)) seg.push(p);
+      else { line(seg, 'rgba(150,170,215,.16)'); seg = p ? [p] : []; }
+    }
+    line(seg, 'rgba(150,170,215,.16)');
+  }
+  for (const d of globe) {
+    const p = project(d.az, d.alt); if (!p) continue;
+    const near = 1 - d.chord / (2 * R);
+    dot(p[0], p[1], 0.7 + near * 1.8, d.sun > 0 ? `rgba(240,184,92,${0.3 + near * 0.6})` : d.sun > -12 ? 'rgba(190,110,140,.55)' : `rgba(95,125,185,${0.25 + near * 0.5})`);
+  }
+  // Real skyline of this place, in true angles
+  for (const [band, color] of [[2, 'rgba(160,170,200,.55)'], [0, 'rgba(240,236,225,.9)']]) {
+    let seg = [];
+    for (let az = 0; az <= 360; az++) {
+      const p = project(az, o.cols[az % 360][band]);
+      if (p) seg.push(p); else { line(seg, color); seg = []; }
+    }
+    line(seg, color);
+  }
+  for (const [az, n] of [[0, 'S'], [90, 'V'], [180, 'J'], [270, 'Z']]) { const p = project(az, 6); if (p) text(n, p[0], p[1], '#8c8778', 16); }
+  const placed = [];
+  for (const [name, lat, lon] of WORLD) {
+    const t = through(o, lat, lon), p = project(t.az, t.alt); if (!p) continue;
+    let y = p[1]; while (placed.some(q => Math.abs(q[0] - p[0]) < 120 && Math.abs(q[1] - y) < 28)) y += 28;
+    placed.push([p[0], y]);
+    dot(p[0], p[1], 4, '#fff6df'); line([p, [p[0], y]], 'rgba(255,255,255,.3)');
+    text(name, p[0], y - 9, '#fff6df', 14);
+    text(Math.round(t.chord).toLocaleString('cs') + ' km skrz', p[0], y + 16, '#aaa493', 11);
+  }
+}
+
+// --- Řez ---
+const posM = () => $('pos').value / 1000 * total;
+function sampleAt(m) {
+  const i = Math.max(0, Math.min(D.profile.length - 2, Math.floor(m / 400))), a = D.profile[i], b = D.profile[i + 1];
+  const t = Math.max(0, Math.min(1, (m - a[0]) / (b[0] - a[0])));
+  return { h: a[1] + (b[1] - a[1]) * t, heading: a[2] };
+}
+function drawRez() {
+  const m = posM(), span = 60000, base = H * 0.74, k = H * 0.42 / 450;
+  const X = d => (d - m) / span * W + W * 0.4, Y = h => base - (h - 150) * k;
+  const strata = [['#5b4a37', 0], ['#46392d', 42], ['#342c26', 100], ['#242020', 180]];
+  for (const [color, off] of strata) {
+    g.fillStyle = color; g.beginPath(); g.moveTo(0, H);
+    for (let x = 0; x <= W; x += 3) { const d = m + (x / W - 0.4) * span; g.lineTo(x, Y(sampleAt(d).h) + off + Math.sin(d / 5000 + off) * off * 0.12); }
+    g.lineTo(W, H); g.fill();
+  }
+  for (const [name, a, b] of D.tunnels) {
+    if (X(b) < 0 || X(a) > W) continue;
+    g.fillStyle = '#e8b04a'; g.fillRect(X(a), Y(sampleAt((a + b) / 2).h) + 8, Math.max(3, X(b) - X(a)), 5);
+    text(name, X((a + b) / 2), Y(sampleAt(a).h) + 30 + (a % 3) * 9, '#e8b04a', 11);
+  }
+  for (const [name, d, stop] of D.stations) {
+    const x = X(d); if (x < -80 || x > W + 80) continue;
+    const y = Y(sampleAt(d).h); line([[x, y], [x, y - (stop ? 70 : 40)]], '#8c8778');
+    text(name, x, y - (stop ? 78 : 48), stop ? '#e9e3d6' : '#aaa493', stop ? 14 : 11);
+    if (name.startsWith('Třebovice')) { line([[x, y], [x, H]], 'rgba(120,180,230,.7)', 2); text('← k Černému moři   hlavní evropské rozvodí   k Severnímu moři →', x, y - 112, '#8fd8ff', 12); }
+  }
+  const here = sampleAt(m); dot(W * 0.4, Y(here.h) - 5, 6, '#fff6df');
+  text(Math.round(here.h) + ' m n. m.', W * 0.4, H * 0.3, '#fff6df', 30);
+  text((m / 1000).toFixed(1) + ' km z Olomouce', W * 0.4, H * 0.3 + 22, '#aaa493');
+}
+
+// --- Kruh ---
+function drawKruh() {
+  const o = place(), cx = W / 2, cy = H / 2 + 20, S = Math.min(W, H - 150) / 2;
+  const P = (az, r) => [cx + Math.sin(az * RAD) * r, cy - Math.cos(az * RAD) * r];
+  [[2, 0.62, 'rgba(120,132,170,.55)'], [1, 0.46, 'rgba(150,140,150,.6)'], [0, 0.30, 'rgba(196,168,128,.65)']].forEach(([band, r, color]) => {
+    g.fillStyle = color; g.beginPath();
+    for (let az = 0; az <= 360; az++) { const h = Math.max(0, o.cols[az % 360][band] + 3); const p = P(az, S * (r + Math.min(0.2, h * h * 0.012 + h * 0.012))); az ? g.lineTo(...p) : g.moveTo(...p); }
+    for (let az = 360; az >= 0; az--) g.lineTo(...P(az, S * r));
+    g.fill();
+  });
+  for (const [az, n] of [[0, 'S'], [90, 'V'], [180, 'J'], [270, 'Z']]) text(n, ...P(az, S * 0.22), '#8c8778', 15);
+  const day = Sun.dayCurve(o.lat, o.lon, new Date(), 10).filter(s => s.altitude > -6);
+  const sunR = alt => S * (0.88 - Math.max(0, alt) / 90 * 0.5);
+  line(day.map(s => P(s.azimuth, sunR(s.altitude))), 'rgba(232,176,74,.55)', 1.5);
+  const s = Sun.position(o.lat, o.lon, date());
+  dot(...P(s.azimuth, sunR(s.altitude)), s.altitude > 0 ? 10 : 6, s.altitude > 0 ? '#ffd27a' : '#6677aa');
+  for (const [name, lat, lon] of FAR) {
+    const km = arc(o.lat, o.lon, lat, lon) * R, az = bearing(o.lat, o.lon, lat, lon); if (km < 5) continue;
+    line([P(az, S * 0.9), P(az, S * 0.95)], '#8c8778');
+    const p = P(az, S * 1.01); text(name + ' ' + Math.round(km) + ' km', p[0], p[1] + 4, '#cfc8b8', 12, az > 20 && az < 160 ? 'left' : az > 200 && az < 340 ? 'right' : 'center');
+  }
+  text(o.name, cx, cy - 2, '#fff6df', 18); text(o.ground + ' m', cx, cy + 16, '#aaa493');
+}
+
+// --- Vrstvy času ---
+function drawCas() {
+  const o = place(), N = o.gridN, sea = +$('sea').value;
+  const lo = Math.min(...o.grid), hi = Math.max(...o.grid);
+  const cw = Math.min(W / N, H / N * 1.35), rh = cw * 0.52, zk = H * 0.2 / Math.max(300, hi - lo);
+  const at = (i, j) => {
+    const x = Math.max(0, Math.min(N - 1.001, i)), y = Math.max(0, Math.min(N - 1.001, j)), a = x | 0, b = y | 0, u = x - a, v = y - b;
+    const q = (c, r) => o.grid[r * N + c];
+    return (q(a, b) * (1 - u) + q(a + 1, b) * u) * (1 - v) + (q(a, b + 1) * (1 - u) + q(a + 1, b + 1) * u) * v;
+  };
+  const step = 1 / 3;
+  for (let j = 0; j < N - 1; j += step) {
+    for (let i = 0; i < N - 1; i += step) {
+      const h = at(i, j), wet = h < sea, level = Math.max(h, sea);
+      const light = Math.max(-16, Math.min(20, (h - at(i - 0.8, j - 0.4)) * 0.55));
+      const t = (h - lo) / (hi - lo || 1);
+      const x = W / 2 + (i - N / 2) * cw, y = H * 0.36 + j * rh - (level - lo) * zk;
+      g.fillStyle = wet ? `hsl(203,45%,${Math.max(12, 34 - (sea - h) * 0.07)}%)` : `hsl(${70 - t * 45},${28 - t * 8}%,${24 + t * 26 + light}%)`;
+      g.fillRect(x, y, cw * step + 1, rh * step + (level - lo) * zk + 1);
+    }
+  }
+  const x = W / 2, y = H * 0.36 + N / 2 * rh - (Math.max(o.ground, sea) - lo) * zk;
+  dot(x, y, 5, '#fff6df'); line([[x, y], [x, y - 60]], '#fff6df');
+  text(o.ground < sea ? 'toto místo je ' + (sea - o.ground) + ' m pod hladinou' : 'tady jste, ' + o.ground + ' m', x, y - 68, '#fff6df', 14);
+  text('hladina ' + sea + ' m', W / 2, H - 90, '#8fd8ff', 22);
+}
+
+// --- Partitura ---
+const SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24];
+const note = h => SCALE[Math.max(0, Math.min(SCALE.length - 1, Math.round((h - 190) / 400 * 10)))];
+function drawPartitura() {
+  const m = posM(), span = 30000, X = d => (d - m) / span * W + W * 0.3, Y = semi => H * 0.68 - semi / 24 * H * 0.38;
+  for (const s of SCALE) line([[0, Y(s)], [W, Y(s)]], 'rgba(255,255,255,.07)');
+  for (let d = Math.max(0, Math.floor((m - span) / 800) * 800); d < Math.min(total, m + span); d += 800) {
+    const s = note(sampleAt(d).h), x = X(d), on = d <= m && d + 800 > m;
+    g.fillStyle = on ? '#fff6df' : d < m ? 'rgba(232,176,74,.3)' : '#e8b04a';
+    g.fillRect(x, Y(s) - 3, 800 / span * W - 3, on ? 8 : 5);
+  }
+  const rough = [];
+  for (let x = 0; x <= W; x += 4) { const d = m + (x / W - 0.3) * span; rough.push([x, H * 0.76 - Math.abs(sampleAt(d + 400).h - sampleAt(d - 400).h) * 0.8]); }
+  line(rough, 'rgba(143,216,255,.7)'); text('členitost', 14, H * 0.76 + 16, '#8fd8ff', 11, 'left');
+  for (const [name, d, stop] of D.stations) { const x = X(d); line([[x, H * 0.24], [x, H * 0.8]], 'rgba(255,255,255,' + (stop ? 0.35 : 0.12) + ')'); text(name, x + 5, H * 0.24 + (stop ? 0 : 18), '#aaa493', 11, 'left'); }
+  line([[W * 0.3, H * 0.2], [W * 0.3, H * 0.82]], '#fff6df', 2);
+  if (audio) audio.osc.frequency.setTargetAtTime(146.83 * 2 ** (note(sampleAt(m).h) / 12), audio.ctx.currentTime, 0.15);
+}
+
+const DRAW = { pruzor: drawPruzor, rez: drawRez, kruh: drawKruh, cas: drawCas, partitura: drawPartitura };
+function draw() { g.clearRect(0, 0, W, H); DRAW[view](); }
+function setView(v) {
+  view = v;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('[data-for]').forEach(e => e.style.display = e.dataset.for.split(' ').includes(v) ? '' : 'none');
+  $('note').innerHTML = '<b>' + VIEWS[v][0] + '</b>' + VIEWS[v][1];
+  if (v !== 'partitura') stopSound();
+  history.replaceState(null, '', '#' + v); draw();
+}
+function stopSound() { if (audio) { audio.ctx.close(); audio = null; $('snd').classList.remove('on'); } }
+$('snd').onclick = () => {
+  if (audio) return stopSound();
+  const ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'triangle'; gain.gain.value = 0.07; osc.connect(gain); gain.connect(ctx.destination); osc.start();
+  audio = { ctx, osc }; $('snd').classList.add('on'); draw();
+};
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '❚❚ Stát' : '▶ Jet'; };
+for (const [k, v] of Object.entries(VIEWS)) {
+  const b = document.createElement('button'); b.textContent = v[0]; b.dataset.v = k; b.onclick = () => setView(k); $('tabs').append(b);
+}
+['pos', 'hour', 'sea', 'place'].forEach(id => $(id).addEventListener('input', draw));
+let drag = null;
+cv.onpointerdown = e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); };
+cv.onpointerup = () => drag = null;
+cv.onpointermove = e => {
+  if (!drag || view !== 'pruzor') return;
+  look.az = (look.az - (e.clientX - drag[0]) * 0.2 + 360) % 360;
+  look.pitch = Math.max(-89, Math.min(15, look.pitch + (e.clientY - drag[1]) * 0.2));
+  drag = [e.clientX, e.clientY]; draw();
+};
+function resize() {
+  const r = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  cv.width = W * r; cv.height = H * r; g.setTransform(r, 0, 0, r, 0, 0); draw();
+}
+addEventListener('resize', resize);
+let last = 0;
+requestAnimationFrame(function tick(t) {
+  const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (playing && (view === 'rez' || view === 'partitura')) { $('pos').value = (+$('pos').value + dt * 8) % 1000; $('pos').step = 'any'; draw(); }
+  requestAnimationFrame(tick);
+});
+$('pos').step = 'any';
+W = innerWidth; H = innerHeight;
+setView(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pruzor');
+resize();
+</script>
+</body>
+</html>
