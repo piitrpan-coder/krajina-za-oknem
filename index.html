@@ -88,8 +88,26 @@
 
     <fieldset>
       <legend>Zvuk</legend>
+      <div class="seg" id="seg-audio">
+        <button type="button" data-audio="deska">Deska</button>
+        <button type="button" data-audio="krajina">Jen krajina</button>
+        <button type="button" data-audio="ticho">Ticho</button>
+      </div>
+      <div class="stack" data-sound="deska">
+        <p class="hint">Elektronická hudba, která se skládá za pochodu z obzoru, počasí, denní doby a rychlosti.</p>
+        <p class="hint" id="lbl-rhythm">Rytmus</p>
+        <div class="seg" id="seg-rhythm" role="group" aria-labelledby="lbl-rhythm">
+          <button type="button" data-rhythm="0">Bez bicích</button>
+          <button type="button" data-rhythm="1">Jemný</button>
+          <button type="button" data-rhythm="2">Plný</button>
+        </div>
+        <button type="button" id="btn-new">Jiná skladba</button>
+        <label class="check"><input type="checkbox" id="chk-flow"> Obraz plyne s hudbou</label>
+      </div>
+      <div class="stack" data-sound="krajina">
+        <label class="check"><input type="checkbox" id="chk-melody"> Obzor hraje jako melodie</label>
+      </div>
       <label>Hlasitost <input type="range" id="rng-volume" min="0" max="100" step="1"></label>
-      <label class="check"><input type="checkbox" id="chk-melody"> Obzor hraje jako melodie</label>
     </fieldset>
 
     <p class="credits">

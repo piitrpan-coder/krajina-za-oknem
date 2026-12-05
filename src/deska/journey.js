@@ -4,7 +4,7 @@ import { compose, STYLES } from './composer.js';
 export const OVERLAP = 16;      // s, po které znějí dva styly přes sebe
 export const SHORTEST = 36;     // s, kratší nápad se nevyplatí začínat
 const PERCUSSION = ['kick', 'hat', 'click'];
-const TRIM = { smycky: 1.5, koleje: 1, mlha: 1.05, hlubina: 0.72 }; // aby styly zněly podobně hlasitě
+export const TRIM = { smycky: 1.5, koleje: 1, mlha: 1.05, hlubina: 0.72 }; // aby styly zněly podobně hlasitě
 const FIXED = new Set(['kick', 'hat', 'click', 'swell']);
 
 /** Počasí a soumrak ukázkové cesty jsou vymyšlené, aby bylo slyšet víc přechodů. */
@@ -50,6 +50,26 @@ export function plan(data, { seconds = 360, rhythm = 2, script = SAMPLE_SCRIPT }
   });
 }
 
+export const isDrum = e => PERCUSSION.includes(e.inst);
+
+/**
+ * Jak silně je tón přítomen v prolnutí 0–1. Bez `end` jde o nástup od času 0,
+ * s `end` o odchod k tomuto času. Dlouhé tóny se hodnotí podle svého středu,
+ * bicí přicházejí až po plochách a odcházejí dřív.
+ */
+export function presence(e, t, overlap, end) {
+  const x = t + (FIXED.has(e.inst) ? 0 : Math.min(e.dur / 2, overlap * 0.7));
+  const lead = isDrum(e) ? overlap * 0.55 : 0;
+  return Math.max(0, Math.min(1, ((end === undefined ? x : end - x) - lead) / (overlap - lead)));
+}
+
+/** Síla tónu po dorovnání stylu a podle zvoleného rytmu. */
+export function weigh(e, style, rhythm) {
+  if (isDrum(e) && rhythm === 0) return 0;
+  const soft = rhythm === 1 ? (isDrum(e) ? 0.55 : e.inst === 'seq' ? 0.8 : 1) : 1;
+  return Math.min(1, e.vel * TRIM[style] * soft);
+}
+
 export function composeJourney(data, options = {}) {
   const { seconds = 360, rhythm = 2, seed = 7 } = options;
   const sections = plan(data, options), events = [], beds = [];
@@ -61,17 +81,11 @@ export function composeJourney(data, options = {}) {
     const length = end - start;
     const piece = compose(data, section.style, seed + i * 31, { seconds: length, from: start / seconds, span: length / seconds, shift: section.shift });
     for (const e of piece.events) {
-      const drum = PERCUSSION.includes(e.inst);
-      if (drum && rhythm === 0) continue;
-      // Dlouhé tóny se hodnotí podle svého středu, jinak by první plocha úseku neměla hlas
-      const x = e.t + (FIXED.has(e.inst) ? 0 : Math.min(e.dur / 2, OVERLAP * 0.7));
-      const lead = drum ? OVERLAP * 0.55 : 0; // bicí přicházejí až po plochách a odcházejí dřív
-      const rise = first ? 1 : Math.max(0, Math.min(1, (x - lead) / (OVERLAP - lead)));
-      const fall = last ? 1 : Math.max(0, Math.min(1, (length - x - lead) / (OVERLAP - lead)));
-      let vel = e.vel * TRIM[section.style] * Math.sqrt(rise * fall);
-      if (rhythm === 1) vel *= drum ? 0.55 : e.inst === 'seq' ? 0.8 : 1;
+      const rise = first ? 1 : presence(e, e.t, OVERLAP);
+      const fall = last ? 1 : presence(e, e.t, OVERLAP, length);
+      const vel = weigh(e, section.style, rhythm) * Math.sqrt(rise * fall);
       if (vel < 0.015) continue;
-      events.push({ ...e, t: start + e.t, dur: Math.min(e.dur, length - e.t + 4), vel: Math.min(1, vel) });
+      events.push({ ...e, t: start + e.t, dur: Math.min(e.dur, length - e.t + 4), vel });
     }
     beds.push({ start, length, air: piece.air, rain: piece.rain || 0 });
     section.name = STYLES[section.style].name;

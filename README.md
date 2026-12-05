@@ -26,6 +26,25 @@ Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastav
 
 ## Zvuk
 
+V nastavení jsou tři volby: **Deska**, **Jen krajina** a **Ticho**.
+
+### Deska
+
+Elektronická hudba, která se skládá za pochodu a nekončí. Styl vybírá podle toho, co se zrovna děje:
+
+| Podmínky | Styl |
+|---|---|
+| Déšť, sníh, mlha, bouřka | **Mlha** – zrnité třpyty, pomalé akordy, polámaný puls |
+| Tma | **Hlubina** – prodlevy a signály z měst na druhé straně planety, bez rytmu |
+| Stání, pomalá jízda, plochý obzor nebo volba bez bicích | **Smyčky** – nestejně dlouhé smyčky |
+| Jinak za jízdy | **Koleje** – sekvencer, jehož figuru kreslí obzor |
+
+Styl se mění až po chvíli, kdy změna vydrží, a oba se přes sebe prolnou. V tunelu ztichnou bicí a zvuk se přivře, na rozvodí u Třebovice se změní tónina. Tóny se rozsvěcují na hřebeni; volba *Obraz plyne s hudbou* nechá po chvíli bez dotyku pomalu plout i hloubku pohledu.
+
+Se zhasnutým displejem hraje dál. Poloha z GPS se ale v tu chvíli nemusí obnovovat, to záleží na telefonu.
+
+### Jen krajina
+
 Čtecí linka pomalu přejíždí obzor a hraje ho: výška hřebene určuje tón, vzdálenost hlasitost a barvu, poloha stereo. K tomu vítr a déšť podle počasí, rytmus kolejí podle rychlosti, ve hloubce tlumený prostor a města z druhé strany Země.
 
 ## Režimy
@@ -49,6 +68,7 @@ npm test
 
 - `core/` – trasy, Slunce, telemetrie (poloha, jízda, počasí)
 - `src/` – geometrie, výpočet krajiny (worker), obraz, zvuk, ovládání
+- `src/deska/` – skladatel, nástroje a živé přehrávání Desky
 - `v1/` – předchozí verze aplikace, dostupná na adrese `/v1/`
 - `docs/v2/` – návrh a pracovní skici
 

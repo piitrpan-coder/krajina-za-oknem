@@ -30,13 +30,15 @@ export function shape(data, progress, count) {
   });
 }
 
-const speedAt = (data, progress) => data.speedKmh[Math.min(35, Math.floor(progress * 36))] / (Math.max(...data.speedKmh) || 1);
+const speedAt = (data, progress) => data.speedKmh[Math.min(35, Math.floor(progress * 36))] / (data.topSpeed || Math.max(...data.speedKmh) || 1);
 
 /**
  * Styl hraje buď samostatně (výchozí), nebo jako úsek delší cesty:
  * seconds = délka, from/span = kterou část cesty popisuje, shift = posun společné tóniny.
+ * Pro nekonečné hraní: t0 = čas začátku úseku, když plynule navazuje na stejný styl,
+ * open = úsek na konci neutichá, protože po něm něco přijde.
  */
-function builder(seed, { seconds = SECONDS, from = 0, span = 1, shift } = {}) {
+function builder(seed, { seconds = SECONDS, from = 0, span = 1, shift, t0 = 0, open = false } = {}) {
   const rnd = random(seed), events = [], joined = shift !== undefined;
   const add = (inst, t, midi, dur, vel, extra = {}) => {
     if (t >= 0 && t < seconds) events.push({ inst, t, midi, dur, vel: Math.max(0, Math.min(1, vel)), pan: 0, color: 0.5, ...extra });
@@ -44,12 +46,15 @@ function builder(seed, { seconds = SECONDS, from = 0, span = 1, shift } = {}) {
   const pick = list => list[Math.floor(rnd() * list.length)];
   // Na cestě sdílejí styly jednu řadu tónů (základ D dur), aby se přechody netloukly
   const key = (choices, home) => { const own = pick(choices); return joined ? home + shift : own; };
-  return { rnd, events, add, pick, key, seconds, joined, at: t => from + (t / seconds) * span, local: p => ((p - from) / span) * seconds };
+  // První okamžik úseku, který padne do pravidelné mřížky o dané periodě
+  const phase = (start, period) => (t0 ? (((start - t0) % period) + period) % period : start);
+  const tail = s => (open ? 0 : s);
+  return { rnd, events, add, pick, key, seconds, joined, t0, phase, tail, at: t => from + (t / seconds) * span, local: p => ((p - from) / span) * seconds };
 }
 
 /** Smyčky: sedm hlasů s nestejnou délkou oběhu, které se nikdy nesejdou stejně. */
 function smycky(data, seed, opts) {
-  const { rnd, events, add, pick, key, seconds, at } = builder(seed, opts);
+  const { rnd, events, add, pick, key, seconds, at, phase, tail } = builder(seed, opts);
   const root = key([49, 51, 53, 56], 50), mode = MODES.pentatonika;
   const periods = [17.8, 19.9, 21.1, 23.7, 26.3, 29.1, 31.7];
   periods.forEach((period, v) => {
@@ -59,30 +64,32 @@ function smycky(data, seed, opts) {
     const notes = Array.from({ length: inst === 'choir' ? 1 : 1 + Math.floor(rnd() * 3) }, (_, k) => ({
       d: Math.round(base * 7) + (v % 4) * 2 + k * pick([1, 2, -1]), at: k * (0.9 + rnd() * 1.4)
     }));
-    for (let t = start, turn = 0; t < seconds - 6; t += period, turn++) {
+    for (let t = phase(start, period), turn = 0; t < seconds - tail(6); t += period, turn++) {
       const here = shape(data, at(t), 7)[v];
       notes.forEach(n => add(inst, t + n.at, degree(root, mode, n.d + Math.round((here - base) * 3)) + (inst === 'glass' ? 12 : 0),
         inst === 'choir' ? 9 : 4.5, inst === 'choir' ? 0.55 : Math.max(0.3, 0.5 - turn * 0.02), { pan: -0.7 + v * 0.233, color: 0.3 + here * 0.6 }));
     }
   });
-  for (let t = 0; t < seconds - 4; t += 24) [0, 4].forEach((d, i) => add('warm', t, root - 12 + (i ? 7 : 0), 25, 0.2, { pan: i ? 0.3 : -0.3, color: 0.25 }));
+  for (let t = phase(0, 24); t < seconds - tail(4); t += 24) [0, 4].forEach((d, i) => add('warm', t, root - 12 + (i ? 7 : 0), 25, 0.2, { pan: i ? 0.3 : -0.3, color: 0.25 }));
   return { events, space: { delay: 0.93, feedback: 0.42, reverb: 7 }, air: 0.5, key: root };
 }
 
 /** Koleje: sekvencer, jehož figuru kreslí obzor; tunely berou bicí i světlo. */
 function koleje(data, seed, opts) {
-  const { rnd, events, add, pick, key, seconds, joined, at, local } = builder(seed, opts);
+  const { rnd, events, add, pick, key, seconds, joined, at, local, t0 } = builder(seed, opts);
   const root = key([38, 40, 43], 40), mode = MODES.dorska, bpm = 108, step = 60 / bpm / 4;
   const tunnels = (data.tunnels || []).map(t => { const mid = local((t.from + t.to) / 2); return { name: t.name, from: mid - 3.5, to: mid + 3.5 }; })
     .filter(x => x.from > 2.5 && x.to < seconds - 2);
   const inTunnel = t => tunnels.some(x => t >= x.from && t < x.to);
   const chords = [0, 0, -1, 3];
   const lengthA = pick([7, 11]), total = Math.floor(seconds / step);
-  for (let s = 0; s < total; s++) {
-    const t = s * step, p = t / seconds, bar = Math.floor(s / 16), beat = s % 16;
+  const bar0 = Math.round(t0 / (16 * step));
+  for (let i = 0; i < total; i++) {
+    // s a bar se počítají od začátku hraní, takže figura a akordy při navázání neskočí
+    const s = i + bar0 * 16, t = i * step, p = t / seconds, bar = Math.floor(s / 16), beat = s % 16;
     const chord = chords[Math.floor(bar / 4) % chords.length], speed = speedAt(data, at(t)), dark = inTunnel(t);
     const outro = !joined && t > seconds - 14;
-    const figure = shape(data, at(Math.floor(bar / 2) * 32 * step), lengthA);
+    const figure = shape(data, at(Math.max(0, Math.floor(bar / 2) * 2 - bar0) * 16 * step), lengthA);
     const k = s % lengthA, h = figure[k];
     if (bar >= 1 && !(k === 3 && bar % 4 === 3)) {
       add('seq', t, degree(root + 12, mode, chord + Math.round(h * 9)), step * 0.9, (k === 0 ? 0.62 : 0.38) * (outro ? (seconds - t) / 14 : 1),
@@ -108,9 +115,9 @@ function koleje(data, seed, opts) {
 
 /** Hlubina: bez rytmu. Prodleva ze země a signály z měst na druhé straně planety. */
 function hlubina(data, seed, opts) {
-  const { rnd, events, add, key, seconds, at } = builder(seed, opts);
+  const { rnd, events, add, key, seconds, at, t0, phase, tail } = builder(seed, opts);
   const root = key([38, 40, 41], 42), mode = MODES.frygicka;
-  for (let t = 0, i = 0; t < seconds - 6; t += 19, i++) {
+  for (let t = phase(0, 19), i = Math.round((t + t0) / 19); t < seconds - tail(6); t += 19, i++) {
     add('drone', t, degree(root, mode, [0, 0, 1, 0, -2, 0][i % 6]), 22, 0.62, { color: 0.15 + shape(data, at(t), 5)[2] * 0.35 });
     add('warm', t + 6, degree(root + 24, mode, [4, 3, 5, 1, 4, 0][i % 6]), 15, 0.36, { pan: i % 2 ? 0.55 : -0.55, color: 0.2 });
   }
@@ -128,23 +135,24 @@ function hlubina(data, seed, opts) {
 
 /** Mlha: zrnité třpyty, pomalé akordy, polámaný puls a hlas, který kopíruje hřeben. */
 function mlha(data, seed, opts) {
-  const { rnd, events, add, pick, key, seconds, joined } = builder(seed, opts);
+  const { rnd, events, add, pick, key, seconds, joined, t0, phase, tail } = builder(seed, opts);
   const root = key([45, 46, 48], 43), mode = MODES.lydicka, chords = [0, 1, -2, 4], step = 60 / 72 / 4;
-  const chordAt = t => chords[Math.floor(t / 12.5) % chords.length];
-  for (let t = 0; t < seconds - 5; t += 12.5) [0, 4, 8, 9].forEach((d, i) => add('warm', t, degree(root, mode, chordAt(t) + d), 13.5, 0.36, { pan: -0.6 + i * 0.4, color: 0.35 + 0.25 * (t / seconds) }));
+  const chordAt = t => chords[Math.floor((t + t0) / 12.5 + 1e-6) % chords.length];
+  for (let t = phase(0, 12.5); t < seconds - tail(5); t += 12.5) [0, 4, 8, 9].forEach((d, i) => add('warm', t, degree(root, mode, chordAt(t) + d), 13.5, 0.36, { pan: -0.6 + i * 0.4, color: 0.35 + 0.25 * (t / seconds) }));
   for (let t = 1; t < seconds - 4; t += 0.09 + rnd() * 0.3) {
     const swell = 0.5 + 0.5 * Math.sin(t / 7);
     add('grain', t, degree(root + 24, mode, chordAt(t) + pick([0, 2, 4, 6, 8, 11])), 0.12 + rnd() * 0.5, 0.1 + swell * 0.32 * rnd(), { pan: rnd() * 2 - 1 });
   }
   let prev = null;
-  for (let t = joined ? 8 : 14, i = 0; t < seconds - (joined ? 5 : 12); i++) {
+  for (let t = t0 ? 1 : joined ? 8 : 14, i = 0; t < seconds - tail(joined ? 5 : 12); i++) {
     const h = shape(data, (t % 40) / 40, 8)[i % 8], midi = degree(root + 12, mode, chordAt(t) + Math.round(h * 8)), len = pick([2.5, 3.33, 5]);
     add('lead', t, midi, len, 0.42, { from: prev ?? midi, pan: 0.15 });
     prev = midi;
     t += len + (i % 4 === 3 ? 4 : 0);
   }
-  for (let s = Math.ceil((joined ? 10 : 30) / step); s * step < seconds - (joined ? 0 : 16); s++) {
-    const t = s * step, beat = s % 16;
+  const s0 = Math.round(t0 / step);
+  for (let i = Math.ceil((t0 ? 0 : joined ? 10 : 30) / step); i * step < seconds - (joined ? 0 : 16); i++) {
+    const s = i + s0, t = i * step, beat = s % 16;
     if (beat === 0 || (beat === 10 && rnd() < 0.7)) add('kick', t, 33, 0.5, 0.42);
     if (beat === 8) add('click', t, 62, 0.12, 0.65, { pan: -0.15 });
     if (rnd() < 0.17) add('click', t + (s % 2) * 0.03, 70 + Math.floor(rnd() * 40), 0.03, 0.2 + rnd() * 0.3, { pan: rnd() * 1.6 - 0.8 });

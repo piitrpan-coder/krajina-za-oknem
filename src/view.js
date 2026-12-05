@@ -154,6 +154,7 @@ export class View {
       }
     }
     if (s.scan !== null && s.layers) this.drawScan(s, alpha);
+    if (s.glints?.length && s.layers) this.drawGlints(s, alpha);
     if (s.flash > 0) { g.fillStyle = `rgba(220,230,255,${s.flash * 0.22})`; g.fillRect(0, 0, W, H); }
   }
 
@@ -424,6 +425,26 @@ export class View {
     const a = (1 - depth * 5) * alpha;
     this.line([[p[0], p[1] - 90], [p[0], this.H]], `rgba(255,238,200,${0.22 * a})`);
     this.disc(p[0], p[1], 4.5, `rgba(255,244,214,${a})`);
+  }
+
+  /** Tóny Desky se rozsvěcují na hřebeni: strana podle sterea, drobný posun podle výšky tónu. */
+  drawGlints(s, alpha) {
+    if (s.depth > 0.2 || s.depth < -0.2) return;
+    const g = this.g, ex = mix(this.ex, 1, smooth(0.05, 0.5, Math.max(0, s.depth)));
+    for (const n of s.glints) {
+      if (n.inst === 'kick' || n.inst === 'hat' || n.inst === 'sub' || n.inst === 'swell') continue;
+      const az = this.az + (n.pan * 0.4 + ((n.midi % 12) / 12 - 0.5) * 0.3) * this.fov;
+      const p = this.project(az, Math.max(...s.layers.map(l => ringSample(l, az))) * ex);
+      const a = n.vel * Math.exp(-n.age * 1.7) * (1 - Math.abs(s.depth) * 5) * alpha;
+      if (!p || a < 0.02) continue;
+      const size = n.inst === 'grain' ? 1.6 : 2.5 + n.vel * 3;
+      this.disc(p[0], p[1], size * 3.5, `rgba(255,236,196,${a * 0.14})`);
+      this.disc(p[0], p[1], size, `rgba(255,244,214,${Math.min(1, a * 1.5)})`);
+      if (n.inst === 'glass' || n.inst === 'strike' || n.inst === 'signal') {
+        g.strokeStyle = `rgba(255,238,200,${a * 0.7})`; g.lineWidth = 1;
+        g.beginPath(); g.arc(p[0], p[1], 5 + n.age * 26, 0, Math.PI * 2); g.stroke();
+      }
+    }
   }
 
   drawRing(s, a) {

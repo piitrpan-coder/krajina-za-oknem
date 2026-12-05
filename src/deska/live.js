@@ -25,7 +25,7 @@ export class LivePlayer {
     this.level = ctx.createGain();
     this.level.gain.value = 0;
     // Pojistka proti přebuzení v hustých místech
-    const limit = ctx.createDynamicsCompressor();
+    const limit = (this.limit = ctx.createDynamicsCompressor());
     limit.threshold.value = -4; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.2;
     this.level.connect(limit);
     limit.connect(ctx.destination);
