@@ -3,8 +3,8 @@
 
   var KZO = root.KZO = root.KZO || {};
   var Sun = KZO.Sun;
-  var Routes = KZO.ROUTES;
   var getRoute = KZO.getRoute;
+  var getPlace = KZO.getPlace;
   var haversine = KZO.haversine;
   var RAD = Math.PI / 180;
 
@@ -439,7 +439,9 @@
       code: 0,
       tempC: 10,
       windKmh: 12,
+      windDir: 240,
       cloud: 20,
+      elevationM: null,
       intensity: 0,
       source: 'default'
     };
@@ -485,7 +487,7 @@
 
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' +
       lat.toFixed(4) + '&longitude=' + lon.toFixed(4) +
-      '&current=temperature_2m,weather_code,wind_speed_10m,cloud_cover';
+      '&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover';
 
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
@@ -508,7 +510,9 @@
           code: code,
           tempC: typeof cur.temperature_2m === 'number' ? cur.temperature_2m : 10,
           windKmh: typeof cur.wind_speed_10m === 'number' ? cur.wind_speed_10m : 10,
+          windDir: typeof cur.wind_direction_10m === 'number' ? cur.wind_direction_10m : 240,
           cloud: typeof cur.cloud_cover === 'number' ? cur.cloud_cover : 20,
+          elevationM: typeof json.elevation === 'number' ? Math.round(json.elevation) : null,
           intensity: mapped.intensity,
           source: 'live'
         };
@@ -559,18 +563,167 @@
       code: this.realWeather.code,
       tempC: this.overrideKind === 'snow' && this.realWeather.tempC > 0 ? -1 : this.realWeather.tempC,
       windKmh: this.realWeather.windKmh || 15,
+      windDir: typeof this.realWeather.windDir === 'number' ? this.realWeather.windDir : 240,
       cloud: cloudMap[this.overrideKind] !== undefined ? cloudMap[this.overrideKind] : 50,
+      elevationM: this.realWeather.elevationM,
       intensity: intMap[this.overrideKind] !== undefined ? intMap[this.overrideKind] : 0.7,
       source: 'override'
     };
   };
 
+  // --- PlaceTracker (Stationary GPS + Reverse Geocoding) ---
+  function PlaceTracker() {
+    this.CACHE_KEY = 'kzo.lastPlace';
+    this.placeId = 'gps';
+    this.watchId = null;
+    this.gpsLocked = false;
+    this.lat = 49.5938;
+    this.lon = 17.2509;
+    this.name = 'Olomouc';
+    this.region = 'cz';
+    this.terrain = 'valley';
+    this.elevationM = 219;
+    this.lastGeoPos = null;
+    this.geoInFlight = false;
+    this.loadCache();
+  }
+
+  PlaceTracker.prototype.loadCache = function () {
+    try {
+      var raw = localStorage.getItem(this.CACHE_KEY);
+      if (!raw) return;
+      var p = JSON.parse(raw);
+      if (p && typeof p.lat === 'number' && typeof p.lon === 'number') {
+        this.lat = p.lat;
+        this.lon = p.lon;
+        this.name = p.name || this.name;
+        this.region = p.region || (p.lat > 60 ? 'is' : 'cz');
+        this.terrain = p.terrain || 'valley';
+        if (typeof p.elevationM === 'number') this.elevationM = p.elevationM;
+      }
+    } catch (_) {}
+  };
+
+  PlaceTracker.prototype.saveCache = function () {
+    try {
+      localStorage.setItem(this.CACHE_KEY, JSON.stringify({
+        lat: this.lat,
+        lon: this.lon,
+        name: this.name,
+        region: this.region,
+        terrain: this.terrain,
+        elevationM: this.elevationM
+      }));
+    } catch (_) {}
+  };
+
+  PlaceTracker.prototype.setPlace = function (placeId) {
+    this.placeId = placeId || 'gps';
+    var preset = getPlace ? getPlace(this.placeId) : null;
+    if (preset && !preset.isGps) {
+      this.stopGps();
+      this.gpsLocked = false;
+      this.lat = preset.lat;
+      this.lon = preset.lon;
+      this.name = preset.name;
+      this.region = preset.region;
+      this.terrain = preset.terrain;
+      this.elevationM = preset.elevationM;
+    } else {
+      this.startGps();
+    }
+  };
+
+  PlaceTracker.prototype.startGps = function () {
+    if (this.watchId !== null || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    var self = this;
+    function onPos(pos) {
+      if (!pos || !pos.coords) return;
+      self.lat = pos.coords.latitude;
+      self.lon = pos.coords.longitude;
+      self.gpsLocked = true;
+      self.region = self.lat > 60 ? 'is' : 'cz';
+      if (typeof pos.coords.altitude === 'number' && !isNaN(pos.coords.altitude)) {
+        self.elevationM = Math.round(pos.coords.altitude);
+      }
+      self.maybeReverseGeocode();
+      self.saveCache();
+    }
+    navigator.geolocation.getCurrentPosition(onPos, function () {}, {
+      enableHighAccuracy: false,
+      timeout: 8000,
+      maximumAge: 60000
+    });
+    this.watchId = navigator.geolocation.watchPosition(onPos, function () {}, {
+      enableHighAccuracy: false,
+      maximumAge: 30000,
+      timeout: 15000
+    });
+  };
+
+  PlaceTracker.prototype.stopGps = function () {
+    if (this.watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(this.watchId);
+      this.watchId = null;
+    }
+  };
+
+  PlaceTracker.prototype.maybeReverseGeocode = function () {
+    if (this.geoInFlight || typeof fetch !== 'function') return;
+    if (this.lastGeoPos && haversine(this.lastGeoPos, { lat: this.lat, lon: this.lon }) < 1500) return;
+    this.geoInFlight = true;
+    this.lastGeoPos = { lat: this.lat, lon: this.lon };
+    var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' +
+      this.lat.toFixed(4) + '&lon=' + this.lon.toFixed(4) + '&zoom=12&accept-language=cs';
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : null;
+    var self = this;
+    fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (json) {
+        if (timer) clearTimeout(timer);
+        self.geoInFlight = false;
+        if (!json) return;
+        var a = json.address || {};
+        var city = a.city || a.town || a.village || a.municipality || a.county || json.name;
+        if (city) {
+          self.name = city;
+          if (a.city) self.terrain = 'city';
+          self.saveCache();
+        }
+      })
+      .catch(function () {
+        if (timer) clearTimeout(timer);
+        self.geoInFlight = false;
+      });
+  };
+
+  PlaceTracker.prototype.getInfo = function (weatherElevationM) {
+    var elev = this.elevationM;
+    if (this.placeId === 'gps' && typeof weatherElevationM === 'number') {
+      elev = weatherElevationM;
+      this.elevationM = elev;
+      if (elev >= 700) this.terrain = 'mountains';
+    }
+    return {
+      id: this.placeId,
+      name: this.name,
+      lat: this.lat,
+      lon: this.lon,
+      region: this.region,
+      terrain: this.terrain,
+      elevationM: elev,
+      gpsLocked: this.gpsLocked
+    };
+  };
+
   // --- Main Telemetry controller ---
-  function Telemetry(initialRouteId) {
-    this.mode = 'sim';
+  function Telemetry(initialRouteId, initialMode, initialPlaceId) {
+    this.mode = initialMode || 'sim';
     this.route = getRoute(initialRouteId || 'olomouc-praha');
     this.physics = new TrainPhysics(this.route);
     this.gps = new GpsTracker();
+    this.placeTracker = new PlaceTracker();
     this.motion = new MotionSensor();
     this.weather = new WeatherService();
 
@@ -580,17 +733,37 @@
     this.lastTunnelName = null;
     this.prevWp = this.route.points[0] || null;
     this._startupWpEmitted = false;
+
+    if (initialPlaceId) {
+      this.placeTracker.placeId = initialPlaceId;
+    }
+    if (this.mode === 'place') {
+      this.placeTracker.setPlace(this.placeTracker.placeId);
+    }
   }
 
   Telemetry.prototype.setMode = function (mode) {
-    if (mode === this.mode) return;
-    this.mode = mode === 'gps' ? 'gps' : 'sim';
+    var nextMode = (mode === 'gps' || mode === 'place') ? mode : 'sim';
+    if (nextMode === this.mode) return;
+    this.mode = nextMode;
+    this._startupWpEmitted = false;
+
     if (this.mode === 'gps') {
+      this.placeTracker.stopGps();
       var pos = this.route.posAt(this.physics.distM);
       this.gps.start(pos);
+    } else if (this.mode === 'place') {
+      this.gps.stop();
+      this.placeTracker.setPlace(this.placeTracker.placeId);
     } else {
       this.gps.stop();
+      this.placeTracker.stopGps();
     }
+  };
+
+  Telemetry.prototype.setPlace = function (placeId) {
+    this.placeTracker.setPlace(placeId);
+    this._startupWpEmitted = false;
   };
 
   Telemetry.prototype.setRoute = function (routeId) {
@@ -662,8 +835,19 @@
   Telemetry.prototype.update = function (dt) {
     var safeDt = clamp(dt || 0.016, 0, 0.1);
     var lat, lon, heading, speedMs, distM, gpsStatus, drSec;
+    var isStationary = this.mode === 'place';
+    var placeInfo = null;
 
-    if (this.mode === 'sim') {
+    if (isStationary) {
+      placeInfo = this.placeTracker.getInfo(this.weather.realWeather.elevationM);
+      lat = placeInfo.lat;
+      lon = placeInfo.lon;
+      heading = 180; // Facing South horizon in stationary window
+      speedMs = 0;
+      distM = 0;
+      gpsStatus = placeInfo.id === 'gps' ? (placeInfo.gpsLocked ? 'live' : 'waiting') : 'place';
+      drSec = 0;
+    } else if (this.mode === 'sim') {
       var stepRes = this.physics.step(safeDt);
       if (stepRes.restartLoop) {
         this.prevWp = this.route.points[0] || null;
@@ -689,16 +873,20 @@
     }
 
     var speedKmh = speedMs * 3.6;
-    this.odometerM += speedMs * safeDt;
+    if (!isStationary) {
+      this.odometerM += speedMs * safeDt;
+    }
 
     var inTunnel = false;
     var tunnelName = null;
-    var tunnels = this.route.tunnels || [];
-    for (var t = 0; t < tunnels.length; t++) {
-      if (distM >= tunnels[t].startM && distM <= tunnels[t].endM) {
-        inTunnel = true;
-        tunnelName = tunnels[t].name;
-        break;
+    if (!isStationary) {
+      var tunnels = this.route.tunnels || [];
+      for (var t = 0; t < tunnels.length; t++) {
+        if (distM >= tunnels[t].startM && distM <= tunnels[t].endM) {
+          inTunnel = true;
+          tunnelName = tunnels[t].name;
+          break;
+        }
       }
     }
     if (inTunnel && this.mode === 'sim') {
@@ -719,18 +907,21 @@
 
     var sunPos = Sun.position(lat, lon, simDate);
     var sunPhase = Sun.phase(sunPos.altitude);
+    var phaseChanged = this.lastPhaseId !== null && this.lastPhaseId !== sunPhase.id;
     if (this.lastPhaseId !== sunPhase.id) {
       this.lastPhaseId = sunPhase.id;
       KZO.emit('phase', sunPhase);
     }
 
-    var nearDist = this.nearestStationDist(distM);
-    var railSway = this.motion.getSway(safeDt, speedKmh, nearDist, this.mode === 'sim');
+    var nearDist = isStationary ? 9999 : this.nearestStationDist(distM);
+    var railSway = isStationary ? 0 : this.motion.getSway(safeDt, speedKmh, nearDist, this.mode === 'sim');
     var wpInfo = this.computeNextPrevWp(distM);
     this.prevWp = wpInfo.prevWp;
 
     var state = {
       mode: this.mode,
+      isStationary: isStationary,
+      place: placeInfo,
       routeId: this.route.id,
       route: this.route,
       lat: lat,
@@ -755,8 +946,17 @@
       trail: this.gps.trail
     };
 
-    // Waypoint events
-    if (this.mode === 'sim') {
+    // Waypoint / Place events
+    if (isStationary) {
+      if (!this._startupWpEmitted || phaseChanged) {
+        this._startupWpEmitted = true;
+        KZO.emit('waypoint', {
+          name: placeInfo.name,
+          km: 0,
+          state: state
+        });
+      }
+    } else if (this.mode === 'sim') {
       if (!this._startupWpEmitted && this.route.points.length > 0) {
         this._startupWpEmitted = true;
         KZO.emit('waypoint', {

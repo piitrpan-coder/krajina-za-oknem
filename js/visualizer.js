@@ -280,8 +280,11 @@
       }
     }
 
-    // Procedural Aurora in Iceland when dark & clear
-    if (state.route && state.route.region === 'is' && state.sunAlt < -10 && cloud < 40) {
+    // Procedural Aurora in northern latitudes (Iceland or lat > 60) when dark & clear
+    var isNorth = (state.lat > 60) ||
+      (state.isStationary && state.place && state.place.region === 'is') ||
+      (!state.isStationary && state.route && state.route.region === 'is');
+    if (isNorth && state.sunAlt < -10 && cloud < 40) {
       var auAlpha = clamp((-10 - state.sunAlt) / 6, 0, 1) * (1 - cloud / 40) * 0.26;
       if (auAlpha > 0.01) {
         this.drawAurora(ctx, W, H, auAlpha);
@@ -343,8 +346,9 @@
     if (count <= 0) return;
     var W = this.w;
     var H = this.h;
-    var pxPerM = Math.max(24, W * 0.025);
-    var offPx = state.odometerM * pxPerM * 0.004 + this.time * 4;
+    var pxPerM = this.pxPerMeter();
+    var windDrift = state.isStationary ? (3 + ((state.weather && state.weather.windKmh) || 10) * 0.45) : 4;
+    var offPx = state.odometerM * pxPerM * 0.004 + this.time * windDrift;
     var cellW = 320;
     var startCell = Math.floor(offPx / cellW) - 1;
     var endCell = Math.ceil((offPx + W) / cellW) + 1;
@@ -396,15 +400,16 @@
     var W = this.w;
     var H = this.h;
     var portrait = this.isPortrait();
-    var isIceland = state.route && state.route.region === 'is';
+    var terrain = state.isStationary && state.place ? state.place.terrain : null;
+    var isMountain = terrain === 'mountains' || (!state.isStationary && state.route && state.route.region === 'is');
     var pxPerM = this.pxPerMeter();
-    var offPx = state.odometerM * pxPerM * 0.01;
-    var seed = routeSeed(state.routeId) + 17;
+    var offPx = state.isStationary ? 0 : state.odometerM * pxPerM * 0.01;
+    var seed = routeSeed(state.isStationary && state.place ? state.place.name : state.routeId) + 17;
     var baseY = H * (portrait ? 0.50 : 0.62);
-    var amp = H * (isIceland ? (portrait ? 0.13 : 0.15) : (portrait ? 0.075 : 0.08));
-    var freq = isIceland ? 0.0036 : 0.0022;
+    var amp = H * (isMountain ? (portrait ? 0.14 : 0.16) : (terrain === 'coast' ? 0.045 : (portrait ? 0.075 : 0.08)));
+    var freq = isMountain ? 0.0036 : 0.0022;
 
-    var dayCol = isIceland ? [64, 72, 84] : [58, 72, 82];
+    var dayCol = isMountain ? [64, 72, 84] : [58, 72, 82];
     ctx.fillStyle = this.layerColor(dayCol, sky, 0.55, fogAmount);
 
     ctx.beginPath();
@@ -413,7 +418,7 @@
     for (var x = 0; x <= W + step; x += step) {
       var wx = (x + offPx) * freq;
       var n = fbm1D(wx, seed, 4);
-      if (isIceland) {
+      if (isMountain) {
         n = Math.pow(Math.abs(n * 2 - 1), 0.72);
       }
       var y = baseY - n * amp;
@@ -423,8 +428,8 @@
     ctx.closePath();
     ctx.fill();
 
-    // Snow caps on Icelandic mountains in daylight
-    if (isIceland && sky.daylight > 0.35) {
+    // Snow caps on mountains in daylight
+    if (isMountain && sky.daylight > 0.35) {
       var snowAlpha = clamp((sky.daylight - 0.35) / 0.5, 0, 0.55) * (1 - fogAmount * 0.7);
       ctx.strokeStyle = 'rgba(235, 242, 250, ' + snowAlpha.toFixed(3) + ')';
       ctx.lineWidth = 2.5;
@@ -805,7 +810,8 @@
           if (d.trail.length > 7) d.trail.shift();
 
           var vy = d.vy * (0.7 + speedFactor * 0.6);
-          var vx = -vy * speedFactor * 2.0;
+          var windSlant = state.isStationary ? -(((w.windKmh || 10) / 60) * 0.45) : -(speedFactor * 2.0);
+          var vx = vy * windSlant;
           d.x += vx * dt;
           d.y += vy * dt;
 
@@ -956,6 +962,125 @@
     }
   };
 
+  Visualizer.prototype.drawStationaryMidground = function (ctx, state, audio, sky, fogAmount) {
+    var W = this.w;
+    var H = this.h;
+    var portrait = this.isPortrait();
+    var place = state.place || { name: 'Olomouc', terrain: 'valley', region: 'cz' };
+    var terrain = place.terrain || 'valley';
+    var seed = routeSeed(place.name) + 223;
+    var wind = (state.weather && state.weather.windKmh) || 10;
+    var swayFactor = clamp(wind / 30, 0.15, 1.4);
+    var glowBoost = 1 + (audio ? audio.bass : 0) * 0.28;
+    var horizonY = H * (portrait ? 0.60 : 0.68);
+
+    if (terrain === 'coast') {
+      // Calm sea reflecting sky & sun
+      var seaGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+      seaGrad.addColorStop(0, rgbStr(lerpRgb(sky.hor, [20, 34, 52], 0.45)));
+      seaGrad.addColorStop(1, rgbStr(lerpRgb(NIGHT_SIL_RGB, [18, 28, 42], sky.daylight)));
+      ctx.fillStyle = seaGrad;
+      ctx.fillRect(0, horizonY, W, H - horizonY);
+
+      // Gentle shimmering ripples
+      var shimmerRgb = lerpRgb([140, 180, 210], sky.hor, 0.7);
+      for (var r = 0; r < 24; r++) {
+        var ry = horizonY + 8 + Math.pow(r / 24, 1.6) * (H - horizonY - 40);
+        var rw = 26 + hashSeed(r, seed) * 90;
+        var rx = ((hashSeed(r, seed + 1) * W + Math.sin(this.time * (0.4 + r * 0.03) + r) * 18) + W) % W;
+        ctx.fillStyle = rgbStr(shimmerRgb, 0.08 + 0.08 * sky.daylight + (audio ? audio.treble : 0) * 0.06);
+        ctx.fillRect(rx - rw * 0.5, ry, rw, 1.5);
+      }
+
+      // Dark coastal rocks in foreground
+      ctx.fillStyle = this.layerColor([24, 26, 28], sky, 0.04, fogAmount);
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (var x = 0; x <= W + 24; x += 24) {
+        var yn = H * 0.86 - fbm1D(x * 0.008, seed + 5, 3) * H * 0.07;
+        ctx.lineTo(x, yn);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    // Valley, city, or mountain foreground
+    var groundCol = terrain === 'mountains' ? [38, 48, 36] : [42, 54, 38];
+    ctx.fillStyle = this.layerColor(groundCol, sky, 0.14, fogAmount);
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    // Houses / skyline
+    var houseCount = terrain === 'city' ? 22 : (terrain === 'mountains' ? 5 : 10);
+    var spacing = W / houseCount;
+    for (var i = 0; i < houseCount; i++) {
+      var h0 = hashSeed(i, seed + 3);
+      var h1 = hashSeed(i, seed + 4);
+      var h2 = hashSeed(i, seed + 5);
+      if (terrain !== 'city' && h0 < 0.35) continue;
+      var hw = terrain === 'city' ? (24 + h1 * 34) : (20 + h1 * 22);
+      var hh = terrain === 'city' ? (22 + h2 * 44) : (14 + h2 * 16);
+      var hx = i * spacing + h0 * 12;
+      var hy = horizonY + 12 + h1 * 18 - hh;
+
+      ctx.fillStyle = this.layerColor([56, 52, 50], sky, 0.12, fogAmount);
+      ctx.fillRect(hx, hy, hw, hh);
+      ctx.fillStyle = this.layerColor([72, 40, 36], sky, 0.12, fogAmount);
+      ctx.beginPath();
+      ctx.moveTo(hx - 2, hy);
+      ctx.lineTo(hx + hw * 0.5, hy - (terrain === 'city' ? 8 : 10));
+      ctx.lineTo(hx + hw + 2, hy);
+      ctx.closePath();
+      ctx.fill();
+
+      if (sky.daylight < 0.55) {
+        var nVis = clamp((0.55 - sky.daylight) / 0.38, 0, 1);
+        var cols = Math.max(2, Math.floor(hw / 11));
+        var rows = Math.max(1, Math.floor(hh / 14));
+        for (var rw2 = 0; rw2 < rows; rw2++) {
+          for (var cl = 0; cl < cols; cl++) {
+            var wh = hashSeed(i * 31 + rw2 * 7 + cl, seed + 19);
+            if (wh < 0.32) continue;
+            var a = clamp((0.45 + 0.5 * wh) * nVis * glowBoost, 0, 1);
+            ctx.fillStyle = 'rgba(255, 207, 122, ' + a.toFixed(3) + ')';
+            ctx.fillRect(hx + 4 + cl * (hw / cols), hy + 5 + rw2 * 11, 4, 5);
+          }
+        }
+      }
+    }
+
+    // Wind-swaying foreground trees & silhouette ridge
+    var fgY = H * (portrait ? 0.80 : 0.82);
+    ctx.fillStyle = this.layerColor([20, 26, 20], sky, 0.04, fogAmount);
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (var fx = 0; fx <= W + 20; fx += 20) {
+      ctx.lineTo(fx, fgY - fbm1D(fx * 0.004, seed + 41, 3) * 26);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    var treeCount = Math.max(7, Math.round(W / 85));
+    for (var ti = 0; ti < treeCount; ti++) {
+      var th0 = hashSeed(ti, seed + 71);
+      if (th0 < 0.25) continue;
+      var tx = (ti + 0.2 + th0 * 0.6) * (W / treeCount);
+      var ty = fgY + 6;
+      var treeH = 38 + hashSeed(ti, seed + 72) * 58;
+      var windBend = Math.sin(this.time * (0.9 + th0 * 0.5) * swayFactor + ti * 1.7) * 5 * swayFactor;
+
+      ctx.fillStyle = this.layerColor([16, 22, 16], sky, 0.03, fogAmount);
+      ctx.beginPath();
+      ctx.moveTo(tx + windBend, ty - treeH);
+      ctx.lineTo(tx - treeH * 0.26, ty + 8);
+      ctx.lineTo(tx + treeH * 0.26, ty + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+
   Visualizer.prototype.drawWindowFinish = function (ctx, sky) {
     var W = this.w;
     var H = this.h;
@@ -1000,7 +1125,7 @@
     var sky = sampleSkyColors(state.sunAlt, cloud);
     var fogAmount = state.weather && state.weather.kind === 'fog' ? 0.85 : 0;
 
-    var swayY = Math.sin(this.time * Math.PI * 2 * 1.3) * state.railSway * 3;
+    var swayY = state.isStationary ? 0 : Math.sin(this.time * Math.PI * 2 * 1.3) * state.railSway * 3;
     sctx.save();
     sctx.fillStyle = '#000';
     sctx.fillRect(0, 0, W, H);
@@ -1008,14 +1133,21 @@
 
     this.drawSky(sctx, state, audio, sky);
     this.drawDistantHorizon(sctx, state, sky, fogAmount);
-    this.drawMidHills(sctx, state, sky, fogAmount);
-    this.drawMidground(sctx, state, audio, sky, fogAmount);
-    this.drawFogVeil(sctx, state, audio, sky, fogAmount);
-    this.drawEmbankment(sctx, state, sky, fogAmount);
-    this.drawCatenary(sctx, state, sky);
+    if (state.isStationary) {
+      this.drawStationaryMidground(sctx, state, audio, sky, fogAmount);
+      this.drawFogVeil(sctx, state, audio, sky, fogAmount);
+    } else {
+      this.drawMidHills(sctx, state, sky, fogAmount);
+      this.drawMidground(sctx, state, audio, sky, fogAmount);
+      this.drawFogVeil(sctx, state, audio, sky, fogAmount);
+      this.drawEmbankment(sctx, state, sky, fogAmount);
+      this.drawCatenary(sctx, state, sky);
+    }
     sctx.restore();
 
-    this.drawTunnelOverlay(sctx, state, dt);
+    if (!state.isStationary) {
+      this.drawTunnelOverlay(sctx, state, dt);
+    }
 
     // Copy scene to main canvas and render glass refraction + frame
     mctx.drawImage(this.sceneCanvas, 0, 0, this.sceneCanvas.width, this.sceneCanvas.height, 0, 0, W, H);
@@ -1100,17 +1232,27 @@
       var y3 = y2 + sunH + gap;
       var y4 = y3 + speedH + gap;
 
-      this.drawRadarMap(ctx, state, pad, y1, boxW, mapH, pri, dim, mono);
-      this.drawRadarSun(ctx, state, pad, y2, boxW, sunH, pri, dim, mono);
-      this.drawRadarSpeed(ctx, state, pad, y3, boxW, speedH, pri, dim, mono);
+      if (state.isStationary) {
+        this.drawRadarPlaceCompass(ctx, state, pad, y1, boxW, mapH, pri, dim, mono);
+        this.drawRadarSun(ctx, state, pad, y2, boxW, sunH, pri, dim, mono);
+        this.drawRadarAtmosphere(ctx, state, audio, pad, y3, boxW, speedH, pri, dim, mono);
+      } else {
+        this.drawRadarMap(ctx, state, pad, y1, boxW, mapH, pri, dim, mono);
+        this.drawRadarSun(ctx, state, pad, y2, boxW, sunH, pri, dim, mono);
+        this.drawRadarSpeed(ctx, state, pad, y3, boxW, speedH, pri, dim, mono);
+      }
       this.drawRadarSpectrogram(ctx, audio, pad, y4, boxW, specH, pri, dim, mono);
     } else {
-      // Landscape: route map on left (~56%), telemetry stack on right
+      // Landscape: route map / place compass on left (~56%), telemetry stack on right
       var mapW = W * 0.56 - pad * 1.5;
       var rightX = pad + mapW + pad;
       var rightW = W - rightX - pad;
 
-      this.drawRadarMap(ctx, state, pad, topY, mapW, availH, pri, dim, mono);
+      if (state.isStationary) {
+        this.drawRadarPlaceCompass(ctx, state, pad, topY, mapW, availH, pri, dim, mono);
+      } else {
+        this.drawRadarMap(ctx, state, pad, topY, mapW, availH, pri, dim, mono);
+      }
 
       var panelGap = 12;
       var sunH2 = Math.max(96, availH * 0.28);
@@ -1118,7 +1260,11 @@
       var specH2 = Math.max(76, availH - sunH2 - speedH2 - panelGap * 2);
 
       this.drawRadarSun(ctx, state, rightX, topY, rightW, sunH2, pri, dim, mono);
-      this.drawRadarSpeed(ctx, state, rightX, topY + sunH2 + panelGap, rightW, speedH2, pri, dim, mono);
+      if (state.isStationary) {
+        this.drawRadarAtmosphere(ctx, state, audio, rightX, topY + sunH2 + panelGap, rightW, speedH2, pri, dim, mono);
+      } else {
+        this.drawRadarSpeed(ctx, state, rightX, topY + sunH2 + panelGap, rightW, speedH2, pri, dim, mono);
+      }
       this.drawRadarSpectrogram(ctx, audio, rightX, topY + sunH2 + speedH2 + panelGap * 2, rightW, specH2, pri, dim, mono);
     }
 
@@ -1479,8 +1625,132 @@
     }
   };
 
+  Visualizer.prototype.drawRadarPlaceCompass = function (ctx, state, x, y, w, h, pri, dim, mono) {
+    this.drawRadarBox(ctx, x, y, w, h, dim);
+    var place = state.place || { name: 'Místo', elevationM: 0 };
+    var cx = x + w * 0.5;
+    var cy = y + h * 0.52;
+    var r = Math.max(36, Math.min(w, h) * 0.34);
+
+    // Concentric compass rings
+    ctx.strokeStyle = dim;
+    ctx.lineWidth = 1;
+    for (var ring = 1; ring <= 3; ring++) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, (r * ring) / 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crosshair + cardinal points
+    ctx.beginPath();
+    ctx.moveTo(cx - r - 6, cy); ctx.lineTo(cx + r + 6, cy);
+    ctx.moveTo(cx, cy - r - 6); ctx.lineTo(cx, cy + r + 6);
+    ctx.stroke();
+
+    ctx.font = '11px ' + mono;
+    ctx.fillStyle = dim;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('S', cx, cy - r - 14);
+    ctx.fillText('J', cx, cy + r + 14);
+    ctx.fillText('V', cx + r + 14, cy);
+    ctx.fillText('Z', cx - r - 14, cy);
+
+    // Wind vector (dashed)
+    var windDir = (state.weather && typeof state.weather.windDir === 'number') ? state.weather.windDir : 240;
+    var wRad = (windDir - 90) * RAD;
+    var wLen = r * clamp(((state.weather && state.weather.windKmh) || 10) / 45, 0.25, 0.95);
+    ctx.save();
+    ctx.strokeStyle = pri;
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(wRad) * wLen, cy + Math.sin(wRad) * wLen);
+    ctx.stroke();
+    ctx.restore();
+
+    // Sun azimuth ray + marker
+    var azRad = (state.sunAz - 90) * RAD;
+    var sunDist = r * clamp(1 - Math.max(0, state.sunAlt) / 90, 0.22, 1.0);
+    var sx = cx + Math.cos(azRad) * sunDist;
+    var sy = cy + Math.sin(azRad) * sunDist;
+
+    ctx.save();
+    ctx.strokeStyle = pri;
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = pri;
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.fillStyle = pri;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Header & footer
+    var elevStr = typeof place.elevationM === 'number' ? (' · ' + place.elevationM + ' M N. M.') : '';
+    ctx.fillStyle = pri;
+    ctx.font = '11px ' + mono;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('MÍSTO: ' + place.name.toUpperCase() + elevStr, x + 12, y + 18, w - 24);
+    ctx.fillText(
+      'AZIMUT SLUNCE ' + Math.round(state.sunAz) + '° · VÍTR ' + Math.round(windDir) + '°',
+      x + 12,
+      y + h - 12,
+      w - 24
+    );
+  };
+
+  Visualizer.prototype.drawRadarAtmosphere = function (ctx, state, audio, x, y, w, h, pri, dim, mono) {
+    this.drawRadarBox(ctx, x, y, w, h, dim);
+    var wt = state.weather || { tempC: 10, windKmh: 10, cloud: 20 };
+
+    ctx.fillStyle = pri;
+    ctx.font = '600 28px ' + mono;
+    ctx.textAlign = 'left';
+    ctx.fillText(Math.round(wt.tempC) + ' °C', x + 12, y + 32);
+
+    ctx.font = '11px ' + mono;
+    ctx.textAlign = 'right';
+    ctx.fillText('VÍTR ' + Math.round(wt.windKmh) + ' KM/H · OBLAČNO ' + Math.round(wt.cloud) + '%', x + w - 12, y + 26, w * 0.62);
+
+    // 3 Audio reactivity bars (Bass / Mid / Treble)
+    var bars = [
+      { label: 'BASY', val: audio ? audio.bass : 0 },
+      { label: 'STŘEDY', val: audio ? audio.mid : 0 },
+      { label: 'VÝŠKY', val: audio ? audio.treble : 0 }
+    ];
+    var barStartY = y + 52;
+    var rowH = Math.min(22, (h - 62) / 3);
+    var labelW = 54;
+    var maxBarW = Math.max(40, w - 24 - labelW);
+
+    ctx.textAlign = 'left';
+    for (var i = 0; i < bars.length; i++) {
+      var by = barStartY + i * rowH;
+      ctx.fillStyle = dim;
+      ctx.fillText(bars[i].label, x + 12, by + 10);
+      ctx.fillRect(x + 12 + labelW, by + 2, maxBarW, 8);
+      ctx.fillStyle = pri;
+      ctx.fillRect(x + 12 + labelW, by + 2, maxBarW * clamp(bars[i].val * 1.4, 0, 1), 8);
+    }
+
+    if (audio && audio.externalActive) {
+      ctx.fillStyle = pri;
+      ctx.font = '10px ' + mono;
+      ctx.textAlign = 'right';
+      ctx.fillText('● EXTERNÍ ZVUK', x + w - 12, y + h - 8);
+    }
+  };
+
   Visualizer.prototype.drawRadarStatus = function (ctx, state, x, y, w, pri, dim, mono) {
-    var statusLabel = state.gpsStatus === 'sim' ? 'SIM'
+    var statusLabel = state.isStationary ? (state.gpsStatus === 'live' ? 'GPS MÍSTO' : 'MÍSTO')
+      : state.gpsStatus === 'sim' ? 'SIM'
       : state.gpsStatus === 'live' ? 'LIVE'
       : state.gpsStatus === 'dead-reckoning' ? ('DR ' + Math.round(state.drSec) + ' s')
       : state.gpsStatus === 'lost' ? 'LOST'
@@ -1490,10 +1760,11 @@
     var temp = state.weather ? Math.round(state.weather.tempC) + '°C' : '--°C';
     var wind = state.weather ? Math.round(state.weather.windKmh) + ' km/h' : '--';
     var tunnelPart = state.inTunnel ? (' · TUNEL: ' + state.tunnelName) : '';
+    var trackPart = state.nowPlaying ? (' · ♪ ' + state.nowPlaying) : '';
 
     var line = statusLabel +
       ' · ' + state.lat.toFixed(4) + '°N ' + state.lon.toFixed(4) + '°E' +
-      ' · ' + wLabel.toUpperCase() + ' ' + temp + ' · VÍTR ' + wind + tunnelPart;
+      ' · ' + wLabel.toUpperCase() + ' ' + temp + ' · VÍTR ' + wind + tunnelPart + trackPart;
 
     ctx.fillStyle = pri;
     ctx.font = (w < 460 ? '10px ' : '11px ') + mono;

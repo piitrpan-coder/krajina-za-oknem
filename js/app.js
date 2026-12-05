@@ -7,8 +7,9 @@
   function loadSettings() {
     var defaults = {
       view: 'cinema',
+      mode: 'sim',
       routeId: 'olomouc-praha',
-      musicVol: 80,
+      placeId: 'gps',
       ambientVol: 70,
       theme: 'amber',
       autoBoost: true
@@ -47,6 +48,11 @@
     var badgeSpeed = document.getElementById('badge-speed');
     var badgeWake = document.getElementById('badge-wakelock');
 
+    var placeControls = document.getElementById('place-controls');
+    var trainControls = document.getElementById('train-controls');
+    var selectPlace = document.getElementById('select-place');
+    var lblPlaceMeta = document.getElementById('lbl-place-meta');
+
     var selectRoute = document.getElementById('select-route');
     var btnRestart = document.getElementById('btn-restart');
     var chkAutoSpeed = document.getElementById('chk-auto-speed');
@@ -61,22 +67,31 @@
     var selectWeather = document.getElementById('select-weather');
     var lblWeatherMeta = document.getElementById('lbl-weather-meta');
 
-    var rngVolMusic = document.getElementById('rng-vol-music');
-    var lblVolMusic = document.getElementById('lbl-vol-music');
     var rngVolAmbient = document.getElementById('rng-vol-ambient');
     var lblVolAmbient = document.getElementById('lbl-vol-ambient');
     var chkAutoBoost = document.getElementById('chk-auto-boost');
-    var fileAudio = document.getElementById('file-audio');
-    var playlistEl = document.getElementById('playlist');
-    var btnPrev = document.getElementById('btn-prev');
-    var btnPlay = document.getElementById('btn-play');
-    var btnNext = document.getElementById('btn-next');
+    var servicesEl = document.getElementById('music-services');
+    var lblExtStatus = document.getElementById('lbl-ext-status');
 
-    var telemetry = new KZO.Telemetry(settings.routeId);
+    var spotifyDisconnected = document.getElementById('spotify-disconnected');
+    var spotifyConnected = document.getElementById('spotify-connected');
+    var inpSpotifyId = document.getElementById('inp-spotify-id');
+    var lblSpotifyRedirect = document.getElementById('lbl-spotify-redirect');
+    var btnSpotifyConnect = document.getElementById('btn-spotify-connect');
+    var btnSpotifyDisconnect = document.getElementById('btn-spotify-disconnect');
+    var lblSpotifyNow = document.getElementById('lbl-spotify-now');
+    var lblSpotifyErr = document.getElementById('lbl-spotify-err');
+    var btnSpPrev = document.getElementById('btn-sp-prev');
+    var btnSpPlay = document.getElementById('btn-sp-play');
+    var btnSpNext = document.getElementById('btn-sp-next');
+
+    var telemetry = new KZO.Telemetry(settings.routeId, settings.mode, settings.placeId);
     var visualizer = new KZO.Visualizer(canvas);
     var audio = new KZO.AudioEngine();
+    var spotify = new KZO.SpotifyController();
+    var currentTrackLabel = '';
 
-    // Populate routes
+    // Populate routes & places
     KZO.ROUTES.forEach(function (r) {
       var opt = document.createElement('option');
       opt.value = r.id;
@@ -85,7 +100,37 @@
     });
     selectRoute.value = telemetry.route.id;
 
-    // Apply initial saved UI settings
+    KZO.PLACES.forEach(function (p) {
+      var opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      selectPlace.appendChild(opt);
+    });
+    selectPlace.value = settings.placeId || 'gps';
+
+    // Populate external music service launchers
+    (KZO.MUSIC_SERVICES || []).forEach(function (svc) {
+      var a = document.createElement('a');
+      a.className = 'service-pill';
+      a.href = svc.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = svc.name + ' ↗';
+      servicesEl.appendChild(a);
+    });
+
+    function syncModeUi(mode) {
+      settings.mode = mode;
+      var isPlace = mode === 'place';
+      placeControls.classList.toggle('hidden', !isPlace);
+      trainControls.classList.toggle('hidden', isPlace);
+      document.querySelectorAll('input[name="drive-mode"]').forEach(function (r) {
+        r.checked = r.value === mode;
+      });
+      saveSettings(settings);
+    }
+    syncModeUi(settings.mode);
+
     function applyView(v) {
       settings.view = v;
       document.body.dataset.view = v;
@@ -107,10 +152,6 @@
 
     applyView(settings.view);
     applyTheme(settings.theme);
-
-    rngVolMusic.value = settings.musicVol;
-    lblVolMusic.textContent = settings.musicVol + ' %';
-    audio.setMusicVolume(settings.musicVol / 100);
 
     rngVolAmbient.value = settings.ambientVol;
     lblVolAmbient.textContent = settings.ambientVol + ' %';
@@ -145,13 +186,13 @@
       }
     });
 
-    // On narrow mobile screens, start with panel collapsed so the full window/radar is visible
+    // On narrow mobile screens, start with panel collapsed
     if (window.innerWidth < 720) {
       panel.classList.add('collapsed');
       btnPanel.classList.remove('active');
     }
 
-    // Gesture unlock (Audio + WakeLock + DeviceMotion) — iOS Safari requires click/touchend
+    // Gesture unlock (Audio + WakeLock + DeviceMotion)
     var gestureDone = false;
     function syncTapHint() {
       tapHint.classList.toggle('hidden', audio.isRunning());
@@ -168,7 +209,7 @@
       setTimeout(syncTapHint, 180);
     }
 
-    // Idle auto-hide (4 s when panel collapsed, 10 s when panel open)
+    // Idle auto-hide (4 s when collapsed, 10 s when open)
     var idleTimer = null;
     function wakeUi() {
       document.body.classList.remove('idle');
@@ -245,13 +286,20 @@
     }
     btnFs.addEventListener('click', toggleFullscreen);
 
-    // Drive mode & route controls
+    // Mode, Place & Route controls
     document.querySelectorAll('input[name="drive-mode"]').forEach(function (radio) {
       radio.addEventListener('change', function () {
         if (radio.checked) {
           telemetry.setMode(radio.value);
+          syncModeUi(radio.value);
         }
       });
+    });
+
+    selectPlace.addEventListener('change', function () {
+      settings.placeId = selectPlace.value;
+      saveSettings(settings);
+      telemetry.setPlace(selectPlace.value);
     });
 
     selectRoute.addEventListener('change', function () {
@@ -341,14 +389,7 @@
       telemetry.setWeatherOverride(val === 'auto' ? null : val);
     });
 
-    // Audio controls
-    rngVolMusic.addEventListener('input', function () {
-      settings.musicVol = Number(rngVolMusic.value);
-      lblVolMusic.textContent = settings.musicVol + ' %';
-      audio.setMusicVolume(settings.musicVol / 100);
-      saveSettings(settings);
-    });
-
+    // Audio & External FFT input controls
     rngVolAmbient.addEventListener('input', function () {
       settings.ambientVol = Number(rngVolAmbient.value);
       lblVolAmbient.textContent = settings.ambientVol + ' %';
@@ -362,55 +403,61 @@
       saveSettings(settings);
     });
 
-    function renderPlaylist() {
-      playlistEl.innerHTML = '';
-      if (audio.tracks.length === 0) {
-        var empty = document.createElement('li');
-        empty.style.opacity = '0.5';
-        empty.style.cursor = 'default';
-        empty.textContent = 'Žádné vlastní skladby – hraje generativní krajina';
-        playlistEl.appendChild(empty);
+    function updateInputButtons(mode, msg) {
+      document.querySelectorAll('.input-btn').forEach(function (b) {
+        b.classList.toggle('active', b.dataset.input === mode);
+      });
+      if (msg) {
+        lblExtStatus.textContent = msg;
+      } else if (mode === 'mic') {
+        lblExtStatus.textContent = 'Aktivní: mikrofon (reaguje na hudbu z reproduktoru)';
+      } else if (mode === 'system') {
+        lblExtStatus.textContent = 'Aktivní: sdílený zvuk karty / systému';
       } else {
-        audio.tracks.forEach(function (tr, i) {
-          var li = document.createElement('li');
-          if (i === audio.trackIndex) li.classList.add('active');
-          var title = document.createElement('span');
-          title.className = 'track-title';
-          title.textContent = (i + 1) + '. ' + tr.name;
-          var icon = document.createElement('span');
-          icon.textContent = (i === audio.trackIndex && audio.isPlaying) ? '❚❚' : '▸';
-          li.appendChild(title);
-          li.appendChild(icon);
-          li.addEventListener('click', function () {
-            unlockByGesture();
-            audio.playTrack(i);
-          });
-          playlistEl.appendChild(li);
-        });
+        lblExtStatus.textContent = 'Vizuál reaguje na zvuk krajiny';
       }
-      btnPlay.textContent = audio.isPlaying ? '❚❚' : '▶';
     }
-    audio.onchange = renderPlaylist;
-    renderPlaylist();
 
-    fileAudio.addEventListener('change', function () {
-      unlockByGesture();
-      audio.addFiles(fileAudio.files);
-      fileAudio.value = '';
+    audio.onInputChange = updateInputButtons;
+    document.querySelectorAll('.input-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        unlockByGesture();
+        audio.setExternalInput(btn.dataset.input);
+      });
     });
 
-    btnPlay.addEventListener('click', function () {
-      unlockByGesture();
-      audio.togglePlay();
+    // Spotify Connect UI
+    inpSpotifyId.value = spotify.clientId || '';
+    lblSpotifyRedirect.textContent = 'Redirect URI: ' + spotify.getRedirectUri();
+
+    spotify.onchange = function (sp) {
+      spotifyDisconnected.classList.toggle('hidden', sp.connected);
+      spotifyConnected.classList.toggle('hidden', !sp.connected);
+      lblSpotifyErr.textContent = sp.error || '';
+      if (sp.connected) {
+        if (sp.track) {
+          currentTrackLabel = sp.artist ? (sp.artist + ' – ' + sp.track) : sp.track;
+          lblSpotifyNow.textContent = (sp.playing ? '▶ ' : '❚❚ ') + currentTrackLabel + (sp.device ? (' (' + sp.device + ')') : '');
+        } else {
+          currentTrackLabel = '';
+          lblSpotifyNow.textContent = 'Připojeno – spusťte hudbu ve Spotify';
+        }
+        btnSpPlay.textContent = sp.playing ? '❚❚' : '▶';
+      } else {
+        currentTrackLabel = '';
+      }
+    };
+    spotify.init();
+
+    btnSpotifyConnect.addEventListener('click', function () {
+      spotify.connect(inpSpotifyId.value);
     });
-    btnNext.addEventListener('click', function () {
-      unlockByGesture();
-      audio.next();
+    btnSpotifyDisconnect.addEventListener('click', function () {
+      spotify.disconnect();
     });
-    btnPrev.addEventListener('click', function () {
-      unlockByGesture();
-      audio.prev();
-    });
+    btnSpPrev.addEventListener('click', function () { spotify.prev(); });
+    btnSpPlay.addEventListener('click', function () { spotify.playPause(); });
+    btnSpNext.addEventListener('click', function () { spotify.next(); });
 
     // Keyboard shortcuts
     window.addEventListener('keydown', function (ev) {
@@ -421,13 +468,13 @@
       if (ev.key === '1') applyView('cinema');
       else if (ev.key === '2') applyView('radar');
       else if (ev.key === '3') applyView('hybrid');
-      else if (ev.code === 'Space') {
+      else if (ev.code === 'Space' && spotify.state.connected) {
         ev.preventDefault();
-        audio.togglePlay();
-      } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        spotify.playPause();
+      } else if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && settings.mode !== 'place') {
         ev.preventDefault();
         chkAutoSpeed.checked = false;
-        rngSpeed.disabled = false;
+        rngSpeed.classList.remove('auto-mode');
         var cur = Number(rngSpeed.value);
         var next = Math.max(0, Math.min(160, cur + (ev.key === 'ArrowRight' ? 10 : -10)));
         rngSpeed.value = next;
@@ -442,13 +489,12 @@
       }
     });
 
-    // Cinema waypoint captions
+    // Cinema waypoint / place captions
     var capShowTimer = null;
     var capHideTimer = null;
     function showWaypointCaption(detail) {
       if (!detail || !detail.state) return;
       var st = detail.state;
-      var spd = Math.round(st.speedKmh);
       var sign = st.sunAlt < 0 ? '−' : '+';
       var altStr = sign + Math.abs(st.sunAlt).toFixed(1) + '°';
       var wStr = KZO.WEATHER_CZ[(st.weather && st.weather.kind) || 'clear'] || 'jasno';
@@ -458,9 +504,18 @@
       nameSpan.className = 'cap-name';
       nameSpan.textContent = detail.name.toUpperCase();
       captionEl.appendChild(nameSpan);
-      captionEl.appendChild(document.createTextNode(
-        ' · ' + spd + ' km/h · ' + st.phase.short + ' (' + altStr + ') · ' + wStr
-      ));
+
+      if (st.isStationary) {
+        var tempStr = st.weather ? (' · ' + Math.round(st.weather.tempC) + ' °C') : '';
+        captionEl.appendChild(document.createTextNode(
+          ' · ' + st.phase.short + ' (' + altStr + ') · ' + wStr + tempStr
+        ));
+      } else {
+        var spd = Math.round(st.speedKmh);
+        captionEl.appendChild(document.createTextNode(
+          ' · ' + spd + ' km/h · ' + st.phase.short + ' (' + altStr + ') · ' + wStr
+        ));
+      }
 
       if (capShowTimer) clearTimeout(capShowTimer);
       if (capHideTimer) clearTimeout(capHideTimer);
@@ -468,7 +523,6 @@
       void captionEl.offsetWidth;
       captionEl.classList.add('show');
 
-      // 2.5s fade in + 6s hold = 8.5s
       capShowTimer = setTimeout(function () {
         captionEl.classList.remove('show');
         captionEl.classList.add('hide');
@@ -482,12 +536,10 @@
       showWaypointCaption(ev.detail);
     });
 
-    // Resize listener
     window.addEventListener('resize', function () {
       visualizer.resize();
     });
 
-    // Register Service Worker only over HTTP/HTTPS
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
     }
@@ -508,6 +560,7 @@
       }
 
       var state = telemetry.update(dt);
+      state.nowPlaying = currentTrackLabel;
 
       audioAccum += dt;
       if (audioAccum >= 0.1) {
@@ -521,27 +574,37 @@
       uiAccum += dt;
       if (uiAccum >= 0.15) {
         uiAccum = 0;
-        var spdRounded = Math.round(state.speedKmh);
-        badgeSpeed.textContent = spdRounded + ' km/h';
-        if (chkAutoSpeed.checked) {
-          rngSpeed.value = spdRounded;
-          lblSpeed.textContent = spdRounded + ' km/h';
-        }
-
-        badgeSource.className = 'badge';
-        if (state.gpsStatus === 'sim') {
-          badgeSource.textContent = 'SIM';
-        } else if (state.gpsStatus === 'live') {
-          badgeSource.textContent = 'GPS';
-          badgeSource.classList.add('live');
-        } else if (state.gpsStatus === 'dead-reckoning') {
-          badgeSource.textContent = state.inTunnel ? 'TUNEL' : ('DR ' + Math.round(state.drSec) + 's');
-          badgeSource.classList.add('dr');
-        } else if (state.gpsStatus === 'lost') {
-          badgeSource.textContent = 'LOST';
-          badgeSource.classList.add('lost');
+        if (state.isStationary && state.place) {
+          badgeSource.className = 'badge' + (state.gpsStatus === 'live' ? ' live' : '');
+          badgeSource.textContent = state.gpsStatus === 'live' ? 'GPS' : 'MÍSTO';
+          badgeSpeed.textContent = state.place.name + ' · ' + Math.round(state.weather.tempC) + ' °C';
+          lblPlaceMeta.textContent =
+            (state.gpsStatus === 'live' ? 'GPS živě' : 'Vybrané místo') +
+            ' · ' + state.lat.toFixed(3) + '°N ' + state.lon.toFixed(3) + '°E' +
+            (typeof state.place.elevationM === 'number' ? (' · ' + state.place.elevationM + ' m') : '');
         } else {
-          badgeSource.textContent = 'ČEKÁM';
+          var spdRounded = Math.round(state.speedKmh);
+          badgeSpeed.textContent = spdRounded + ' km/h';
+          if (chkAutoSpeed.checked) {
+            rngSpeed.value = spdRounded;
+            lblSpeed.textContent = spdRounded + ' km/h';
+          }
+
+          badgeSource.className = 'badge';
+          if (state.gpsStatus === 'sim') {
+            badgeSource.textContent = 'SIM';
+          } else if (state.gpsStatus === 'live') {
+            badgeSource.textContent = 'GPS';
+            badgeSource.classList.add('live');
+          } else if (state.gpsStatus === 'dead-reckoning') {
+            badgeSource.textContent = state.inTunnel ? 'TUNEL' : ('DR ' + Math.round(state.drSec) + 's');
+            badgeSource.classList.add('dr');
+          } else if (state.gpsStatus === 'lost') {
+            badgeSource.textContent = 'LOST';
+            badgeSource.classList.add('lost');
+          } else {
+            badgeSource.textContent = 'ČEKÁM';
+          }
         }
 
         var solarH = state.timeOverride !== null

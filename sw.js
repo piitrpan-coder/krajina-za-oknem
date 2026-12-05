@@ -1,4 +1,4 @@
-const CACHE = 'kzo-v2';
+const CACHE = 'kzo-v3';
 
 const APP_SHELL = [
   './',
@@ -9,6 +9,7 @@ const APP_SHELL = [
   './js/sun.js',
   './js/routes.js',
   './js/telemetry.js',
+  './js/spotify.js',
   './js/visualizer.js',
   './js/audio-engine.js',
   './js/app.js',

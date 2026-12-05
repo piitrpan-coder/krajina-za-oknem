@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Krajina za oknem – reaktivní vlakový přehrávač a generativní audiovizuální okno.">
+  <meta name="description" content="Krajina za oknem – reaktivní audiovizuální okno pro cesty vlakem i klidný poslech na jednom místě.">
   <title>Krajina za oknem</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=2">
+  <link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
   <canvas id="stage"></canvas>
@@ -39,47 +39,61 @@
     </div>
   </header>
 
-  <aside id="panel" aria-label="Nastavení cesty a zvuku">
+  <aside id="panel" aria-label="Nastavení cesty, místa a zvuku">
     <section class="panel-section">
-      <h2>Jízda</h2>
-      <div class="radio-row">
+      <h2>Režim</h2>
+      <div class="radio-row three-col">
+        <label class="radio-pill">
+          <input type="radio" name="drive-mode" value="place">
+          <span>Na místě</span>
+        </label>
         <label class="radio-pill">
           <input type="radio" name="drive-mode" value="sim" checked>
           <span>Simulace</span>
         </label>
         <label class="radio-pill">
           <input type="radio" name="drive-mode" value="gps">
-          <span>Živá GPS</span>
+          <span>Vlak GPS</span>
         </label>
       </div>
 
-      <label class="field">
-        <span class="field-label">Trasa</span>
-        <select id="select-route"></select>
-      </label>
-
-      <div class="btn-row">
-        <button type="button" id="btn-restart" class="action-btn">Restart trasy</button>
-        <div class="scale-group" role="group" aria-label="Zrychlení času">
-          <button type="button" class="scale-btn active" data-scale="1">1×</button>
-          <button type="button" class="scale-btn" data-scale="10">10×</button>
-          <button type="button" class="scale-btn" data-scale="30">30×</button>
-          <button type="button" class="scale-btn" data-scale="60">60×</button>
-        </div>
+      <div id="place-controls" class="sub-group hidden">
+        <label class="field">
+          <span class="field-label">Poloha</span>
+          <select id="select-place"></select>
+        </label>
+        <div id="lbl-place-meta" class="meta-line">GPS poloha · zjišťuji…</div>
       </div>
 
-      <label class="check-row">
-        <input type="checkbox" id="chk-auto-speed" checked>
-        <span>Auto rychlostní profil</span>
-      </label>
+      <div id="train-controls" class="sub-group">
+        <label class="field">
+          <span class="field-label">Trasa</span>
+          <select id="select-route"></select>
+        </label>
 
-      <label class="field">
-        <span class="field-head">
-          <span>Rychlost vlaku</span>
-          <span id="lbl-speed" class="mono-num">110 km/h</span>
-        </span>
-        <input type="range" id="rng-speed" min="0" max="160" step="1" value="110">
-      </label>
+        <div class="btn-row">
+          <button type="button" id="btn-restart" class="action-btn">Restart trasy</button>
+          <div class="scale-group" role="group" aria-label="Zrychlení času">
+            <button type="button" class="scale-btn active" data-scale="1">1×</button>
+            <button type="button" class="scale-btn" data-scale="10">10×</button>
+            <button type="button" class="scale-btn" data-scale="30">30×</button>
+            <button type="button" class="scale-btn" data-scale="60">60×</button>
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="chk-auto-speed" checked>
+          <span>Auto rychlostní profil</span>
+        </label>
+
+        <label class="field">
+          <span class="field-head">
+            <span>Rychlost vlaku</span>
+            <span id="lbl-speed" class="mono-num">110 km/h</span>
+          </span>
+          <input type="range" id="rng-speed" min="0" max="160" step="1" value="110">
+        </label>
+      </div>
     </section>
 
     <section class="panel-section">
@@ -117,41 +131,57 @@
     </section>
 
     <section class="panel-section">
-      <h2>Zvuk</h2>
-      <label class="field">
-        <span class="field-head">
-          <span>Moje hudba</span>
-          <span id="lbl-vol-music" class="mono-num">80 %</span>
-        </span>
-        <input type="range" id="rng-vol-music" min="0" max="100" step="1" value="80">
-      </label>
+      <h2>Zvuk krajiny a hudba</h2>
 
       <label class="field">
         <span class="field-head">
-          <span>Zvuk krajiny a vlaku</span>
+          <span>Zvuk krajiny / atmosféra</span>
           <span id="lbl-vol-ambient" class="mono-num">70 %</span>
         </span>
         <input type="range" id="rng-vol-ambient" min="0" max="100" step="1" value="70">
       </label>
 
-      <label class="check-row">
-        <input type="checkbox" id="chk-auto-boost" checked>
-        <span>Auto-zesílení krajiny v tichu</span>
-      </label>
-
-      <div class="file-upload-row">
-        <label class="action-btn file-btn">
-          <span>+ Přidat hudbu</span>
-          <input type="file" id="file-audio" multiple accept="audio/*,.mp3,.flac,.wav,.ogg,.m4a">
-        </label>
-        <div class="transport-group">
-          <button type="button" id="btn-prev" class="icon-btn sm" title="Předchozí skladba">⏮</button>
-          <button type="button" id="btn-play" class="icon-btn sm" title="Přehrát / Pozastavit (Space)">⏯</button>
-          <button type="button" id="btn-next" class="icon-btn sm" title="Další skladba">⏭</button>
-        </div>
+      <div class="field">
+        <span class="field-label">Externí přehrávač (otevřít vedle aplikace)</span>
+        <div id="music-services" class="service-grid"></div>
       </div>
 
-      <ol id="playlist" class="playlist"></ol>
+      <div class="field">
+        <span class="field-label">Reakce obrazu na externí hudbu (FFT)</span>
+        <div class="radio-row three-col">
+          <button type="button" class="input-btn active" data-input="off">Vypnuto</button>
+          <button type="button" class="input-btn" data-input="mic">Mikrofon</button>
+          <button type="button" class="input-btn" data-input="system">Systém</button>
+        </div>
+        <div id="lbl-ext-status" class="meta-line">Vizuál reaguje na zvuk krajiny</div>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-auto-boost" checked>
+        <span>Zesílit krajinu v tichu mezi skladbami</span>
+      </label>
+
+      <details id="spotify-box" class="spotify-box">
+        <summary>Spotify Connect (přímé ovládání)</summary>
+        <div id="spotify-disconnected" class="sub-group">
+          <label class="field">
+            <span class="field-label">Spotify Client ID</span>
+            <input type="text" id="inp-spotify-id" class="text-input" placeholder="Vložte Client ID ze Spotify Developer">
+          </label>
+          <div id="lbl-spotify-redirect" class="meta-line"></div>
+          <button type="button" id="btn-spotify-connect" class="action-btn full-btn">Připojit Spotify</button>
+        </div>
+        <div id="spotify-connected" class="sub-group hidden">
+          <div id="lbl-spotify-now" class="now-playing">Nic právě nehraje</div>
+          <div class="transport-row">
+            <button type="button" id="btn-sp-prev" class="icon-btn sm" title="Předchozí">⏮</button>
+            <button type="button" id="btn-sp-play" class="icon-btn sm" title="Přehrát / Pozastavit">⏯</button>
+            <button type="button" id="btn-sp-next" class="icon-btn sm" title="Další">⏭</button>
+            <button type="button" id="btn-spotify-disconnect" class="action-btn sm-btn">Odpojit</button>
+          </div>
+        </div>
+        <div id="lbl-spotify-err" class="meta-line err-line"></div>
+      </details>
     </section>
 
     <section class="panel-section">
@@ -163,12 +193,13 @@
     </section>
   </aside>
 
-  <script src="./js/bus.js?v=2"></script>
-  <script src="./js/sun.js?v=2"></script>
-  <script src="./js/routes.js?v=2"></script>
-  <script src="./js/telemetry.js?v=2"></script>
-  <script src="./js/visualizer.js?v=2"></script>
-  <script src="./js/audio-engine.js?v=2"></script>
-  <script src="./js/app.js?v=2"></script>
+  <script src="./js/bus.js?v=3"></script>
+  <script src="./js/sun.js?v=3"></script>
+  <script src="./js/routes.js?v=3"></script>
+  <script src="./js/telemetry.js?v=3"></script>
+  <script src="./js/spotify.js?v=3"></script>
+  <script src="./js/visualizer.js?v=3"></script>
+  <script src="./js/audio-engine.js?v=3"></script>
+  <script src="./js/app.js?v=3"></script>
 </body>
 </html>

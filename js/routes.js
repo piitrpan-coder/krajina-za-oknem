@@ -280,6 +280,22 @@
 
   var BUILT_ROUTES = RAW_ROUTES.map(buildRoute);
 
+  var PLACES = [
+    { id: 'gps', name: 'Moje aktuální poloha (GPS)', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'valley', elevationM: 219, isGps: true },
+    { id: 'olomouc', name: 'Olomouc', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'valley', elevationM: 219 },
+    { id: 'jeseniky', name: 'Jeseníky · Praděd', lat: 50.0830, lon: 17.2310, region: 'cz', terrain: 'mountains', elevationM: 1491 },
+    { id: 'praha', name: 'Praha', lat: 50.0833, lon: 14.4353, region: 'cz', terrain: 'city', elevationM: 235 },
+    { id: 'reykjavik', name: 'Reykjavík · pobřeží', lat: 64.1466, lon: -21.9426, region: 'is', terrain: 'coast', elevationM: 14 },
+    { id: 'vik', name: 'Vík í Mýrdal · Island', lat: 63.4186, lon: -19.0060, region: 'is', terrain: 'mountains', elevationM: 15 }
+  ];
+
+  function getPlace(id) {
+    for (var i = 0; i < PLACES.length; i++) {
+      if (PLACES[i].id === id) return PLACES[i];
+    }
+    return PLACES[0];
+  }
+
   function getRoute(id) {
     for (var i = 0; i < BUILT_ROUTES.length; i++) {
       if (BUILT_ROUTES[i].id === id) return BUILT_ROUTES[i];
@@ -288,6 +304,8 @@
   }
 
   KZO.ROUTES = BUILT_ROUTES;
+  KZO.PLACES = PLACES;
+  KZO.getPlace = getPlace;
   KZO.getRoute = getRoute;
   KZO.haversine = haversine;
   KZO.buildRoute = buildRoute;
@@ -295,6 +313,8 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       ROUTES: BUILT_ROUTES,
+      PLACES: PLACES,
+      getPlace: getPlace,
       getRoute: getRoute,
       haversine: haversine,
       buildRoute: buildRoute
