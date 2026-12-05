@@ -1,0 +1,477 @@
+// Jedna svislá osa pohledu: Shora (-1) → Obzor (0) → Řez → Průhled → Pod nohama (1).
+import { RAD, AZ_COUNT, AZ_STEP, clamp, mix, smooth, wrap, norm, bearing, distanceKm, through, exitPoint, ringSample, heightAlong } from './geo.js';
+
+export const DEPTHS = [['Shora', -1], ['Obzor', 0], ['Řez', 0.31], ['Průhled', 0.66], ['Pod nohama', 1]];
+const PITCH = [[0, 4], [0.31, -7], [0.66, -32], [1, -89.9]];
+
+export const CITIES = [['Brno', 49.195, 16.608], ['Praha', 50.083, 14.435], ['Vídeň', 48.208, 16.373], ['Řím', 41.9, 12.5], ['Reykjavík', 64.147, -21.943], ['Káhira', 30.04, 31.24], ['Kapské Město', -33.92, 18.42], ['Dakar', 14.7, -17.45], ['Dillí', 28.61, 77.21], ['Peking', 39.9, 116.4], ['Tokio', 35.68, 139.69], ['Singapur', 1.35, 103.82], ['Sydney', -33.87, 151.21], ['Auckland', -36.85, 174.76], ['Havaj', 21.3, -157.86], ['San Francisco', 37.77, -122.42], ['New York', 40.71, -74.01], ['Mexiko', 19.43, -99.13], ['Rio', -22.9, -43.17], ['Buenos Aires', -34.6, -58.38]];
+const LANDMARKS = [['Sněžka', 50.736, 15.74], ['Praděd', 50.083, 17.231], ['Lysá hora', 49.546, 18.447], ['Gerlach', 49.164, 20.134], ['Říp', 50.386, 14.29], ['Hekla', 63.992, -19.666], ['Mont Blanc', 45.833, 6.865]];
+
+function keyframes(k, s) {
+  for (let i = 1; i < k.length; i++) if (s <= k[i][0]) return mix(k[i - 1][1], k[i][1], smooth(k[i - 1][0], k[i][0], s));
+  return k[k.length - 1][1];
+}
+export const pitchFor = depth => keyframes(PITCH, clamp(depth));
+/** Hloubka odpovídající náklonu zařízení (pro „držet jako průzor“). */
+export function depthForPitch(p) {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; pitchFor(m) > p ? (lo = m) : (hi = m); }
+  return lo;
+}
+
+const hash = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
+const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
+
+const SKY = [[-16, [3, 5, 14], [11, 16, 36]], [-7, [11, 18, 48], [62, 50, 92]], [-2, [28, 42, 90], [184, 96, 108]], [3, [52, 82, 144], [242, 160, 94]], [12, [86, 140, 204], [226, 214, 190]], [35, [70, 134, 216], [188, 214, 236]]];
+function skyColors(alt, cloud) {
+  let i = 1; while (i < SKY.length - 1 && alt > SKY[i][0]) i++;
+  const t = clamp((alt - SKY[i - 1][0]) / (SKY[i][0] - SKY[i - 1][0]));
+  const grey = blend([24, 27, 36], [150, 158, 170], smooth(-8, 12, alt));
+  return [1, 2].map(n => blend(blend(SKY[i - 1][n], SKY[i][n], t), grey, (cloud / 100) * 0.7));
+}
+
+export class View {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.g = canvas.getContext('2d');
+    this.ex = 2.5;
+    this.particles = Array.from({ length: 260 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2), z: 0.35 + hash(i, 3) * 0.65 }));
+    this.farKey = '';
+    this.far = null;
+    this.time = 0;
+    this.resize();
+  }
+
+  resize() {
+    const r = Math.min(2, window.devicePixelRatio || 1);
+    this.W = window.innerWidth; this.H = window.innerHeight;
+    this.F = Math.max(this.W, this.H) * 0.62;
+    this.canvas.width = Math.round(this.W * r); this.canvas.height = Math.round(this.H * r);
+    this.g.setTransform(r, 0, 0, r, 0, 0);
+  }
+
+  project(az, alt) {
+    const d = (az - this.az) * RAD, e = alt * RAD, p = this.pitch * RAD;
+    const x = Math.cos(e) * Math.sin(d), y0 = Math.sin(e), z0 = Math.cos(e) * Math.cos(d);
+    const y = y0 * Math.cos(p) - z0 * Math.sin(p), z = z0 * Math.cos(p) + y0 * Math.sin(p);
+    return z < 0.2 ? null : [this.W / 2 + (this.F * x) / z, this.H / 2 - (this.F * y) / z];
+  }
+
+  /** Vodorovné zorné pole ve stupních. */
+  get fov() { return (2 * Math.atan(this.W / 2 / this.F)) / RAD; }
+
+  text(s, x, y, color = '#eee8da', size = 13, align = 'center', keep = false) {
+    const g = this.g;
+    g.font = `${size}px "Avenir Next", "Segoe UI", Roboto, sans-serif`;
+    const w = g.measureText(s).width, left = align === 'left' ? 0 : align === 'right' ? w : w / 2;
+    if (keep) x = clamp(x, left + 6, Math.max(left + 6, this.W - (w - left) - 6));
+    g.textAlign = align; g.fillStyle = color; g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 6;
+    g.fillText(s, x, y);
+    g.shadowBlur = 0;
+  }
+
+  line(points, color, width = 1) {
+    const g = this.g;
+    g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+    let pen = null;
+    for (const p of points) {
+      if (!p) { pen = null; continue; }
+      if (pen && Math.hypot(p[0] - pen[0], p[1] - pen[1]) < 260) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]);
+      pen = p;
+    }
+    g.stroke();
+  }
+
+  disc(x, y, r, color) { const g = this.g; g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+
+  render(s, dt) {
+    const g = this.g, { W, H } = this;
+    this.time += dt;
+    this.az = s.az;
+    this.pitch = pitchFor(s.depth);
+    g.fillStyle = '#04050a'; g.fillRect(0, 0, W, H);
+
+    const below = smooth(-0.55, -0.1, s.depth);
+    if (below > 0.01) {
+      g.globalAlpha = below;
+      this.drawHorizonScene(s, dt);
+      g.globalAlpha = 1;
+    }
+    if (s.depth < -0.05) this.drawRing(s, smooth(0.05, 0.75, -s.depth));
+  }
+
+  drawHorizonScene(s, dt) {
+    const g = this.g, { W, H } = this, st = s.state, depth = Math.max(0, s.depth);
+    const alpha = g.globalAlpha;
+    const solid = 1 - 0.94 * smooth(0.13, 0.55, depth);
+    const globe = smooth(0.36, 0.68, depth);
+    const w = st.weather || { kind: 'clear', cloud: 20, windKmh: 10 };
+    const cloud = w.cloud ?? 20;
+    const [zen, hor] = skyColors(st.sunAlt, cloud);
+
+    const hz = this.project(this.az, 0), hzY = hz ? hz[1] : -H;
+    if (hzY > 0) {
+      const grad = g.createLinearGradient(0, hzY - H * 0.75, 0, hzY);
+      grad.addColorStop(0, rgb(zen)); grad.addColorStop(1, rgb(hor));
+      g.fillStyle = grad; g.fillRect(0, 0, W, hzY + 2);
+      this.drawSkyObjects(s, cloud, hor, solid, alpha);
+    }
+    if (hzY < H && solid > 0.07) {
+      const top = Math.max(0, hzY);
+      const haze = g.createLinearGradient(0, top, 0, top + H * 0.4);
+      const mist = blend(hor, blend([16, 22, 40], [108, 130, 164], smooth(-9, 14, st.sunAlt)), 0.45);
+      haze.addColorStop(0, rgb(blend(hor, mist, 0.5), solid)); haze.addColorStop(1, rgb(blend(mist, [5, 7, 12], 0.55), solid));
+      g.fillStyle = haze; g.fillRect(0, top, W, H - top);
+    }
+
+    if (globe > 0.01) this.drawFarSide(s, globe * alpha);
+
+    // Slunce svítí dál i pod nohama
+    if (st.sunAlt < -1 && depth > 0.3) {
+      const p = this.project(st.sunAz, st.sunAlt);
+      if (p) {
+        const glow = g.createRadialGradient(p[0], p[1], 2, p[0], p[1], 110);
+        glow.addColorStop(0, `rgba(255,214,130,${globe})`); glow.addColorStop(1, 'rgba(255,180,80,0)');
+        this.disc(p[0], p[1], 110, glow);
+        this.text(`Slunce, ${Math.round(-st.sunAlt)}° pod obzorem`, p[0], p[1] + 28, `rgba(255,226,170,${globe})`);
+      }
+    }
+
+    if (s.layers && depth < 0.92) this.drawLayers(s, hor, solid, alpha, dt);
+    else if (!s.layers && depth < 0.5) this.text(s.worldError || 'Skládám krajinu…', W / 2, H * 0.66, '#cfc8b6', 15);
+    if (depth < 0.55) this.drawWeather(s, dt, (1 - smooth(0.15, 0.5, depth)) * alpha);
+
+    const section = smooth(0.08, 0.27, depth) * (1 - smooth(0.4, 0.58, depth));
+    if (section > 0.01) this.drawSection(s, section * alpha);
+
+    if (globe > 0.2) this.drawFarLabels(s, globe * alpha);
+
+    if (depth < 0.5) {
+      for (const [a, n] of [[0, 'S'], [45, 'SV'], [90, 'V'], [135, 'JV'], [180, 'J'], [225, 'JZ'], [270, 'Z'], [315, 'SZ']]) {
+        const p = this.project(a, 15);
+        if (p && p[1] > 90) this.text(n, p[0], p[1], `rgba(255,255,255,${0.45 * (1 - depth * 2)})`, 14);
+      }
+    }
+    if (s.scan !== null && s.layers) this.drawScan(s, alpha);
+    if (s.flash > 0) { g.fillStyle = `rgba(220,230,255,${s.flash * 0.22})`; g.fillRect(0, 0, W, H); }
+  }
+
+  drawSkyObjects(s, cloud, hor, solid, alpha) {
+    const g = this.g, st = s.state;
+    const stars = clamp((-4 - st.sunAlt) / 8);
+    if (stars > 0.02 && cloud < 90) {
+      // Hvězdy jsou dekorativní, nejde o katalog
+      for (let i = 0; i < 420; i++) {
+        const p = this.project(hash(i, 4) * 360, 1 + hash(i, 5) ** 1.4 * 55);
+        if (!p || p[0] < 0 || p[0] > this.W || p[1] < 0) continue;
+        g.fillStyle = `rgba(248,244,232,${stars * (1 - cloud / 100) * (0.25 + 0.7 * hash(i, 6))})`;
+        const r = 0.6 + hash(i, 7) * 1.3;
+        g.fillRect(p[0], p[1], r, r);
+      }
+    }
+    if (st.sunAlt > -2) {
+      const p = this.project(st.sunAz, st.sunAlt * this.ex);
+      if (p) {
+        const vis = clamp((st.sunAlt + 2) / 4) * (1 - cloud / 125) * solid;
+        const glow = g.createRadialGradient(p[0], p[1], 4, p[0], p[1], 190);
+        glow.addColorStop(0, `rgba(255,222,160,${0.75 * vis})`); glow.addColorStop(1, 'rgba(255,200,130,0)');
+        this.disc(p[0], p[1], 190, glow);
+        this.disc(p[0], p[1], 15, `rgba(255,238,200,${vis})`);
+      }
+    }
+    const count = Math.round((cloud / 100) * 46);
+    const drift = (this.time * (st.weather?.windKmh || 8)) / 60;
+    const tone = blend([40, 44, 60], [236, 236, 240], smooth(-8, 10, st.sunAlt));
+    for (let i = 0; i < count; i++) {
+      const p = this.project(hash(i, 11) * 360 + drift * (0.4 + hash(i, 12)), 5 + hash(i, 13) * 26);
+      if (!p) continue;
+      const rx = 70 + hash(i, 14) * 190, ry = rx * (0.09 + hash(i, 15) * 0.09);
+      g.fillStyle = rgb(blend(tone, hor, 0.35), 0.17 * solid * alpha);
+      g.globalAlpha = 1;
+      for (let k = 0; k < 3; k++) {
+        g.beginPath(); g.ellipse(p[0] + (k - 1) * rx * 0.42, p[1] + (k % 2) * ry * 0.45, rx * (0.7 - k * 0.08), ry, 0, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = alpha;
+    }
+  }
+
+  drawLayers(s, hor, solid, alpha, dt) {
+    const g = this.g, { H } = this, st = s.state, depth = Math.max(0, s.depth);
+    const w = st.weather || {};
+    // Svislé zvětšení: v rovině hřebeny zvedne, v horách a na vrcholech skoro nechá být
+    let max = 1.2, low = 0, count = 0;
+    for (let d = -45; d <= 45; d += 3, count++) {
+      for (const l of s.layers) max = Math.max(max, ringSample(l, this.az + d));
+      low += ringSample(s.layers[4], this.az + d);
+    }
+    const target = clamp(Math.min(11 / max, 6 / Math.max(1, -low / count)), 1.1, 3.6);
+    this.ex = mix(this.ex, target, clamp(dt * 1.5));
+    const ex = mix(this.ex, 1, smooth(0.05, 0.5, depth));
+
+    const light = smooth(-9, 14, st.sunAlt);
+    const cold = w.kind === 'snow';
+    const winter = [10, 11, 0, 1, 2].includes(st.simDate.getMonth());
+    const nearDay = cold ? [74, 86, 112] : winter ? [66, 56, 42] : [40, 68, 38];
+    const near = blend([7, 9, 15], nearDay, light);
+    const far = blend(hor, blend([28, 36, 62], [76, 104, 150], light), 0.52);
+    const fog = w.kind === 'fog' ? 0.8 : w.kind === 'rain' || w.kind === 'storm' ? 0.35 : w.kind === 'snow' ? 0.28 : 0;
+    const half = this.fov / 2 + 14;
+    const n = s.layers.length;
+
+    for (let l = n - 1; l >= 0; l--) {
+      const t = l / (n - 1);
+      const color = blend(blend(near, far, t ** 0.8), blend([34, 38, 50], [196, 202, 210], light), fog * (0.25 + 0.75 * t));
+      const pts = [];
+      for (let d = -half; d <= half; d += 0.8) {
+        const p = this.project(this.az + d, ringSample(s.layers[l], this.az + d) * ex);
+        if (p) pts.push(p);
+      }
+      if (pts.length < 2) continue;
+      const trace = off => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1] + off) : g.moveTo(p[0], p[1] + off))); };
+      trace(0);
+      g.lineTo(pts[pts.length - 1][0], H + 40); g.lineTo(pts[0][0], H + 40); g.closePath();
+      g.fillStyle = rgb(color, solid); g.fill();
+      // Rytecké linky: hřeben a jeho dvě ozvěny
+      const edge = blend(color, st.sunAlt > -4 ? [255, 216, 164] : [130, 156, 220], 0.5);
+      trace(0); g.strokeStyle = rgb(edge, (0.55 - t * 0.2) * Math.max(solid, 0.45 * (1 - smooth(0.6, 0.9, depth)))); g.lineWidth = 1.1; g.stroke();
+      for (const [off, a] of [[5, 0.13], [12, 0.07]]) { trace(off * (1.6 - t)); g.strokeStyle = rgb(edge, a * solid); g.lineWidth = 0.8; g.stroke(); }
+    }
+
+    if (depth < 0.12) this.drawLandmarks(s, ex, 1 - depth / 0.12);
+  }
+
+  /** Jména vrcholů ve směru pohledu, s poznámkou, jestli jsou schované. */
+  drawLandmarks(s, ex, a) {
+    const st = s.state;
+    for (const [name, lat, lon] of LANDMARKS) {
+      const km = distanceKm(st.lat, st.lon, lat, lon);
+      if (km < 2 || km > 220) continue;
+      const az = bearing(st.lat, st.lon, lat, lon);
+      if (Math.abs(wrap(az - this.az)) > this.fov / 2) continue;
+      const top = Math.max(...s.layers.map(l => ringSample(l, az)));
+      const p = this.project(az, top * ex);
+      if (!p) continue;
+      this.line([[p[0], p[1] - 6], [p[0], p[1] - 46]], `rgba(255,255,255,${0.35 * a})`);
+      this.text(name, p[0], p[1] - 66, `rgba(255,248,228,${a})`, 13);
+      this.text(`${Math.round(km)} km${km > 48 ? ' · za obzorem' : ''}`, p[0], p[1] - 51, `rgba(210,200,180,${a})`, 11);
+    }
+  }
+
+  drawWeather(s, dt, a) {
+    const g = this.g, { W, H } = this, st = s.state, w = st.weather;
+    if (!w || a <= 0.01) return;
+    const rain = w.kind === 'rain' || w.kind === 'storm', snow = w.kind === 'snow';
+    if (w.kind === 'fog') {
+      const fg = g.createLinearGradient(0, H * 0.35, 0, H);
+      const c = blend([40, 44, 56], [206, 212, 218], smooth(-8, 10, st.sunAlt));
+      fg.addColorStop(0, rgb(c, 0)); fg.addColorStop(0.55, rgb(c, 0.4 * a)); fg.addColorStop(1, rgb(c, 0.55 * a));
+      g.fillStyle = fg; g.fillRect(0, 0, W, H);
+    }
+    if (!rain && !snow) return;
+    const count = Math.round(this.particles.length * clamp(w.intensity || 0.6, 0.25, 1));
+    const drift = -(st.speedKmh / 160) * (s.side < 0 ? 1 : -1) * 1.4 - (w.windKmh || 8) / 220;
+    g.strokeStyle = `rgba(190,210,240,${0.42 * a})`; g.fillStyle = `rgba(240,246,255,${0.8 * a})`;
+    g.lineWidth = 1; g.beginPath();
+    for (let i = 0; i < count; i++) {
+      const p = this.particles[i], vy = rain ? 1.15 * p.z : 0.09 * p.z;
+      p.y = (p.y + vy * dt) % 1;
+      p.x = (((p.x + drift * p.z * dt * (rain ? 1 : 0.35) + (snow ? Math.sin(this.time + i) * 0.012 * dt : 0)) % 1) + 1) % 1;
+      const x = p.x * W, y = p.y * H;
+      if (rain) { g.moveTo(x, y); g.lineTo(x + drift * 22 * p.z, y + 22 * p.z); }
+      else g.fillRect(x, y, 3 * p.z, 3 * p.z);
+    }
+    if (rain) g.stroke();
+  }
+
+  drawSection(s, a) {
+    const g = this.g, { W, H } = this, st = s.state, depth = s.depth;
+    const top = mix(H * 0.92, H * 0.4, smooth(0.1, 0.5, depth));
+    const alongRoute = s.routeProfile && !st.isStationary;
+    let height, span, X, here;
+    if (alongRoute) {
+      const m = st.distM, { heights, step } = s.routeProfile;
+      span = 40000;
+      height = d => { const f = clamp(d / step, 0, heights.length - 1.001), i = f | 0; return mix(heights[i], heights[i + 1], f - i); };
+      // Z levého okna je směr jízdy vpravo
+      const dir = -s.side;
+      X = d => W / 2 + (dir * (d - m) * W) / span;
+      here = height(m);
+    } else if (s.sky) {
+      span = 30000;
+      height = d => (d >= 0 ? heightAlong(s.sky.heights, this.az, d) : heightAlong(s.sky.heights, this.az + 180, -d));
+      X = d => W / 2 + (d * W) / span;
+      here = s.sky.ground;
+    } else return;
+
+    const base = alongRoute ? st.distM : 0;
+    const pts = [], values = [];
+    for (let x = -4; x <= W + 4; x += 4) {
+      const dir = alongRoute ? -s.side : 1;
+      let d = base + (dir * (x - W / 2) / W) * span;
+      if (alongRoute) d = clamp(d, 0, st.route.lengthM);
+      values.push(height(d)); pts.push([x, 0]);
+    }
+    const range = Math.max(250, ...values.map(v => Math.abs(v - here)));
+    const scale = (H * 0.2) / range;
+    const Y = h => top - (h - here) * scale;
+    pts.forEach((p, i) => (p[1] = Y(values[i])));
+
+    const soil = g.createLinearGradient(0, top - H * 0.15, 0, H);
+    soil.addColorStop(0, `rgba(112,86,62,${a})`); soil.addColorStop(0.4, `rgba(60,45,40,${a * 0.92})`); soil.addColorStop(1, `rgba(18,14,20,${a * 0.25})`);
+    g.fillStyle = soil; g.beginPath(); g.moveTo(-4, H); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(W + 4, H); g.fill();
+    for (let k = 1; k <= 5; k++) this.line(pts.map((p, i) => [p[0], p[1] + k * k * 7 + Math.sin(i * 0.11 + k * 2) * k * 2]), `rgba(240,214,170,${a * (0.17 - k * 0.025)})`);
+    this.line(pts, `rgba(246,222,178,${a})`, 1.6);
+
+    if (alongRoute) {
+      for (const p of st.route.points) {
+        const x = X(p.distM); if (x < -60 || x > W + 60) continue;
+        const y = Y(height(p.distM));
+        this.line([[x, y], [x, y - 36]], `rgba(200,190,170,${a})`);
+        this.text(p.name, x, y - 43, `rgba(238,232,218,${a})`, 12);
+        if (p.name.startsWith('Třebovice')) {
+          this.line([[x, y], [x, H]], `rgba(130,200,240,${a * 0.8})`, 2);
+          this.text('hlavní evropské rozvodí', x, y - 62, `rgba(150,215,255,${a})`, 12);
+        }
+      }
+      for (const t of st.route.tunnels) {
+        const x1 = X(t.startM), x2 = X(t.endM);
+        if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > W) continue;
+        g.fillStyle = `rgba(232,176,74,${a})`;
+        g.fillRect(Math.min(x1, x2), Y(height((t.startM + t.endM) / 2)) + 9, Math.max(4, Math.abs(x2 - x1)), 5);
+      }
+    } else {
+      for (const km of [-10, -5, 5, 10]) {
+        const x = X(km * 1000), y = Y(height(km * 1000));
+        this.line([[x, y], [x, y - 20]], `rgba(200,190,170,${a * 0.7})`);
+        this.text(`${Math.abs(km)} km · ${Math.round(height(km * 1000))} m`, x, y - 27, `rgba(220,212,195,${a})`, 11);
+      }
+      this.text('← za vámi', 18, top + 70, `rgba(210,200,180,${a})`, 12, 'left');
+      this.text('před vámi →', W - 18, top + 70, `rgba(210,200,180,${a})`, 12, 'right');
+    }
+    this.disc(W / 2, Y(here) - 5, 5, `rgba(255,248,228,${a})`);
+    this.text(`${Math.round(here)} m n. m.`, W / 2, Y(here) + 54, `rgba(255,248,228,${a})`, 24);
+    this.text(`svisle zvětšeno ${Math.max(1, Math.round(scale / (W / span)))}×`, W / 2, Y(here) + 74, `rgba(190,180,160,${a})`, 11);
+  }
+
+  farSide(s) {
+    const st = s.state;
+    const key = `${st.lat.toFixed(1)}/${st.lon.toFixed(1)}/${Math.round(st.simDate.getTime() / 600000)}/${!!s.land}`;
+    if (key === this.farKey) return this.far;
+    this.farKey = key;
+    const o = { lat: st.lat, lon: st.lon };
+    const sunAlt = s.sunAltAt;
+    this.far = {
+      dots: s.land ? s.land.dots.map(([lat, lon]) => ({ ...through(o, lat, lon), day: sunAlt(lat, lon, st.simDate) })) : [],
+      coast: s.land ? s.land.coast.map(r => r.map(p => p && through(o, p[0], p[1]))) : [],
+      cities: CITIES.map(([name, lat, lon]) => ({ name, lat, lon, ...through(o, lat, lon) })).filter(c => c.chord > 30),
+      meridians: []
+    };
+    for (let lat = -60; lat <= 60; lat += 30) this.far.meridians.push(Array.from({ length: 121 }, (_, i) => through(o, lat, -180 + i * 3)));
+    for (let lon = -180; lon < 180; lon += 30) this.far.meridians.push(Array.from({ length: 59 }, (_, i) => through(o, -87 + i * 3, lon)));
+    return this.far;
+  }
+
+  drawFarSide(s, a) {
+    const g = this.g, { W, H } = this, f = this.farSide(s);
+    for (const m of f.meridians) this.line(m.map(c => this.project(c.az, c.alt)), `rgba(140,165,220,${0.1 * a})`);
+    for (const d of f.dots) {
+      const p = this.project(d.az, d.alt);
+      if (!p || p[0] < -5 || p[0] > W + 5 || p[1] < -5 || p[1] > H + 5) continue;
+      const r = 1.3 + (1 - d.chord / 12742) * 2.8;
+      g.fillStyle = d.day > 0 ? `rgba(238,182,92,${0.8 * a})` : d.day > -12 ? `rgba(180,106,142,${0.66 * a})` : `rgba(82,114,176,${0.66 * a})`;
+      g.fillRect(p[0] - r / 2, p[1] - r / 2, r, r);
+    }
+    for (const ring of f.coast) this.line(ring.map(c => c && this.project(c.az, c.alt)), `rgba(238,232,218,${0.45 * a})`);
+  }
+
+  drawFarLabels(s, a) {
+    const { W, H } = this, narrow = W <= 640, placed = [];
+    for (const c of this.farSide(s).cities) {
+      const p = this.project(c.az, c.alt);
+      if (!p || p[0] < 40 || p[0] > W - (narrow ? 70 : 130) || p[1] < 96 || p[1] > H - 120) continue;
+      let y = p[1];
+      while (placed.some(q => Math.abs(q[0] - p[0]) < 120 && Math.abs(q[1] - y) < 34)) y += 34;
+      placed.push([p[0], y]);
+      this.disc(p[0], p[1], 3.5, `rgba(255,248,228,${a})`);
+      this.line([p, [p[0], y]], 'rgba(255,255,255,.22)');
+      this.text(c.name, p[0], y - 10, `rgba(255,248,228,${a})`, 15);
+      this.text(`${Math.round(c.chord).toLocaleString('cs')} km skrz`, p[0], y + 17, `rgba(186,178,160,${a})`, 11);
+    }
+    if (this.pitch < -4 && s.depth > 0.5) {
+      this.line([[W / 2 - 12, H / 2], [W / 2 + 12, H / 2]], `rgba(255,255,255,${a})`);
+      this.line([[W / 2, H / 2 - 12], [W / 2, H / 2 + 12]], `rgba(255,255,255,${a})`);
+    }
+  }
+
+  /** Popis bodu uprostřed pohledu, když míříme skrz Zemi. */
+  centreTarget(s) {
+    if (s.depth < 0.5 || !s.land) return null;
+    const e = exitPoint({ lat: s.state.lat, lon: s.state.lon }, s.az, pitchFor(s.depth));
+    const onLand = s.land.dots.some(([la, lo]) => Math.abs(la - e.lat) < 0.9 && Math.abs(wrap(lo - e.lon)) * Math.cos(e.lat * RAD) < 0.9);
+    return { ...e, onLand, sun: s.sunAltAt(e.lat, e.lon, s.state.simDate) };
+  }
+
+  /** Svislá čtecí linka: ukazuje, který kus obzoru právě zní. */
+  drawScan(s, alpha) {
+    const depth = Math.max(0, s.depth);
+    if (depth > 0.2) return;
+    const az = this.az + s.scan * this.fov * 0.45;
+    const ex = mix(this.ex, 1, smooth(0.05, 0.5, depth));
+    const top = Math.max(...s.layers.map(l => ringSample(l, az)));
+    const p = this.project(az, top * ex);
+    if (!p) return;
+    const a = (1 - depth * 5) * alpha;
+    this.line([[p[0], p[1] - 90], [p[0], this.H]], `rgba(255,238,200,${0.22 * a})`);
+    this.disc(p[0], p[1], 4.5, `rgba(255,244,214,${a})`);
+  }
+
+  drawRing(s, a) {
+    const { W, H } = this, st = s.state, g = this.g;
+    const cx = W / 2, cy = H / 2, S = Math.min(W < 640 ? W - 40 : W, H - 220) / 2;
+    const P = (az, r) => [cx + Math.sin(az * RAD) * r, cy - Math.cos(az * RAD) * r];
+    g.globalAlpha = a;
+    if (s.layers) {
+      const rings = [[[7, 8, 9, 10], 0.64, [104, 120, 168]], [[4, 5, 6], 0.47, [150, 130, 146]], [[0, 1, 2, 3], 0.3, [196, 164, 118]]];
+      for (const [ids, r, color] of rings) {
+        const edge = [];
+        for (let i = 0; i <= AZ_COUNT; i++) {
+          const az = i * AZ_STEP, h = Math.max(0, Math.max(...ids.map(k => s.layers[k][i % AZ_COUNT])) + 1.5);
+          edge.push(P(az, S * (r + 0.015 + Math.min(0.15, Math.sqrt(h) * 0.05))));
+        }
+        g.fillStyle = rgb(color, 0.7); g.beginPath();
+        edge.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
+        for (let i = AZ_COUNT; i >= 0; i--) g.lineTo(...P(i * AZ_STEP, S * r));
+        g.fill();
+        this.line(edge, 'rgba(255,240,214,.6)');
+      }
+    }
+    for (const [az, n] of [[0, 'S'], [90, 'V'], [180, 'J'], [270, 'Z']]) this.text(n, ...P(az, S * 0.23), '#8c8778', 15);
+    // Kam se dívám
+    g.fillStyle = 'rgba(232,176,74,.13)'; g.beginPath(); g.moveTo(cx, cy);
+    g.arc(cx, cy, S * 0.84, (this.az - this.fov / 2 - 90) * RAD, (this.az + this.fov / 2 - 90) * RAD); g.fill();
+    // Dráha Slunce a jeho poloha
+    const sunR = alt => S * (0.97 - (clamp(alt, 0, 90) / 90) * 0.55);
+    this.line(s.dayCurve.filter(p => p.altitude > -6).map(p => P(p.azimuth, sunR(p.altitude))), 'rgba(232,176,74,.55)', 1.5);
+    this.disc(...P(st.sunAz, sunR(st.sunAlt)), st.sunAlt > 0 ? 10 : 6, st.sunAlt > 0 ? '#ffd27a' : '#6677aa');
+    // Vítr: odkud fouká
+    const wd = st.weather?.windDir ?? 0, ws = st.weather?.windKmh ?? 0;
+    this.line([P(wd, S * 0.84), P(wd, S * 0.18)], 'rgba(143,216,255,.7)', 1.5);
+    this.disc(...P(wd, S * 0.18), 3.5, '#8fd8ff');
+    this.text(`vítr ${Math.round(ws)} km/h`, ...P(wd, S * 0.9), '#8fd8ff', 11);
+    // Co leží za obzorem
+    const placed = [];
+    for (const [name, lat, lon] of [...CITIES.slice(0, 3), ...LANDMARKS]) {
+      const km = distanceKm(st.lat, st.lon, lat, lon);
+      if (km < 5 || km > 900) continue;
+      const az = bearing(st.lat, st.lon, lat, lon), p = P(az, S * 1.06);
+      if (placed.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 30)) continue;
+      placed.push(p);
+      this.line([P(az, S * 0.99), P(az, S * 1.02)], '#8c8778');
+      const side = norm(az);
+      this.text(`${name} ${Math.round(km)} km`, p[0], p[1] + 4, '#cfc8b8', 12, W < 640 ? 'center' : side > 25 && side < 155 ? 'left' : side > 205 && side < 335 ? 'right' : 'center', true);
+    }
+    this.text(s.sky ? `${Math.round(s.sky.ground)} m` : '', cx, cy + 5, '#fff6df', 17);
+    g.globalAlpha = 1;
+  }
+}

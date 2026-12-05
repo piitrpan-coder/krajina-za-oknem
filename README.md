@@ -1,64 +1,63 @@
 # Krajina za oknem
 
-Kontemplativní vlakový přehrávač a generativní audiovizuální okno pro Android tablet (PWA i `.apk`) a macOS (Safari). Stavěno bez frameworků v čistém HTML5, CSS3, Vanilla JS, Canvas 2D a Web Audio API.
+Ambientní okno, které ví, kde je. Neopakuje to, co vidíte z vlaku: ukazuje skutečný obzor spočítaný z výškových dat, řez zemí pod vámi a průhled skrz planetu. Čisté HTML, ES moduly, Canvas 2D a Web Audio, bez sestavovacího kroku.
 
-## Rychlé spuštění
+## Spuštění
 
 ```bash
 ./start.sh
-# nebo na jiném portu:
-./start.sh 8080
 ```
 
-Skript spustí lokální HTTP server, vypíše lokální i LAN adresu a pokusí se otevřít `http://localhost:8080` v prohlížeči.
+Server poslouchá jen na tomto počítači. Pro přístup z telefonu na stejné Wi-Fi použijte `./start.sh --lan`; GPS, kompas a offline režim ale telefon povolí jen přes HTTPS (nebo na `localhost`).
 
-Po spuštění je výchozí **virtuální trasa Olomouc → Praha** (režim Simulace), takže okamžitě vidíte jedoucí krajinu, trolejové sloupy a filmový titulek stanice. Prvním klepnutím kamkoli do okna spustíte Web Audio generátor, zámek obrazovky (`WakeLock`) a senzor kolébání (`DeviceMotion`).
+## Hloubka pohledu
 
-## Pohledy
+Táhněte prstem svisle (nebo kolečkem, šipkami ↑ ↓, tlačítky):
 
-- **Okno (`1`)** – Filmové okno s paralaxní krajinou, trolejovým vedením, lomenými kapkami deště, sněžením, mlhou, barvami oblohy podle skutečné výšky slunce (na Islandu i s polární září) a filmovými titulky míjených stanic.
-- **Radar (`2`)** – Noční palubní telemetrie (téma Jantar / Led): vektorová mapa trati s polohou vlaku, 24h křivka výšky slunce, graf rychlosti a kolébání vagónu, živý spektrogram zvuku.
-- **Hybrid (`3`)** – Filmové okno s poloprůhlednou vrstvou nočního radaru.
+| Hloubka | Co ukazuje |
+|---|---|
+| **Shora** | Prstence obzoru, dráha Slunce, vítr, co leží za kopci |
+| **Obzor** | Hřebeny v jedenácti vzdálenostech až do 48 km |
+| **Řez** | Na trati profil se stanicemi a tunely, na místě řez ve směru pohledu |
+| **Průhled** | Pevniny a města na druhé straně Země, Slunce pod obzorem |
+| **Pod nohama** | Co leží přímo pod vámi a jestli je tam den |
 
-## Klávesové zkratky
+Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastaví jízdu nanečisto, `F` přepne celou obrazovku.
 
-- `1` / `2` / `3` – přepnutí pohledu (Okno / Radar / Hybrid)
-- `Space` – přehrát / pozastavit vlastní hudbu
-- `←` / `→` – snížit / zvýšit rychlost vlaku o 10 km/h (vypne auto rychlostní profil)
-- `F` – celá obrazovka
-- `T` – přepnout téma radaru (Jantar / Led)
-- `P` – skrýt / zobrazit ovládací panel
+## Zvuk
 
-Po 4 sekundách nečinnosti se horní lišta i panel plynule skryjí. První klepnutí do obrazu je jen znovu zobrazí.
+Čtecí linka pomalu přejíždí obzor a hraje ho: výška hřebene určuje tón, vzdálenost hlasitost a barvu, poloha stereo. K tomu vítr a déšť podle počasí, rytmus kolejí podle rychlosti, ve hloubce tlumený prostor a města z druhé strany Země.
 
-## Bezpečný kontext (HTTPS) na tabletu přes LAN
+## Režimy
 
-Prohlížeče povolují `Geolocation` (živá GPS), `DeviceMotion` a `Service Worker` (offline PWA) pouze v bezpečném kontextu (`https://` nebo `http://localhost`). Při testování z tabletu přes LAN IP adresu máte tři možnosti:
+- **Jízda nanečisto** – trasa běží sama (1×, 10×, 60×).
+- **Jedu (GPS)** – poloha z telefonu, při výpadku signálu dopočet po trati.
+- **Stojím** – vaše poloha, vybrané místo nebo vlastní souřadnice.
+- **Držet jako průzor** – kompas a náklon telefonu řídí směr i hloubku.
 
-1. Sestavit nativní Android `.apk` balíček (viz níže, běží pod `https://localhost`).
-2. Nasadit statické soubory na libovolný HTTPS hosting.
-3. V Chrome na Androidu pro testování dočasně povolit `chrome://flags/#unsafely-treat-insecure-origin-as-secure` pro vaši LAN adresu `http://<IP>:8080`.
+## Data a offline
 
-## Sestavení Android `.apk` (Capacitor)
+Výšky se stahují jako dlaždice z [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) a ukládají do zařízení. Před cestou bez signálu použijte *Nastavení → Stáhnout trasu*. Pevniny: Natural Earth. Počasí: Open-Meteo.
+
+## Zkoušky
 
 ```bash
-npm install
-npm run cap:add
-npm run cap:sync
-npm run cap:open
+npm test
 ```
 
-V Android Studiu poté zkontrolujte `android/app/src/main/AndroidManifest.xml` a ujistěte se, že obsahuje oprávnění pro polohu a udržení zapnuté obrazovky:
+## Struktura
 
-```xml
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-<uses-permission android:name="android.permission.WAKE_LOCK" />
-```
-
-Pro spolehlivé udržení podsvícení v nativní aplikaci na starších Androidech lze volitelně přidat plugin `@capacitor-community/keep-awake`.
+- `core/` – trasy, Slunce, telemetrie (poloha, jízda, počasí)
+- `src/` – geometrie, výpočet krajiny (worker), obraz, zvuk, ovládání
+- `v1/` – předchozí verze aplikace, dostupná na adrese `/v1/`
+- `docs/v2/` – návrh a pracovní skici
 
 ## Známá omezení
 
-- Playlist vlastních skladeb se z bezpečnostních důvodů prohlížeče načítá přes lokální `File` odkazy a **neukládá se mezi spuštěními** – po obnovení stránky je třeba soubory vybrat znovu.
-- Počasí z Open-Meteo vyžaduje připojení k internetu pro první stažení; poté se až na neurčito opírá o offline mezipaměť v `localStorage`.
+- Trasy jsou lomené čáry mezi stanicemi, ne skutečná geometrie koleje; řez i obzor na trati jsou proto přibližné.
+- Spotify Connect a reakce na zvuk z mikrofonu nejsou v této verzi; zůstávají ve `v1/`.
+- Obzor sahá do 48 km, vzdálenější vrcholy jsou jen popsané.
+
+## Android `.apk`
+
+Konfigurace Capacitoru (`npm run cap:sync`) v repozitáři zůstává, pro tuto verzi ale zatím nebyla vyzkoušena.

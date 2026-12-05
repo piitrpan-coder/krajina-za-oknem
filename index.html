@@ -2,133 +2,80 @@
 <html lang="cs">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#04050a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Krajina za oknem – reaktivní audiovizuální okno pro cesty vlakem i klidný poslech na jednom místě.">
+  <meta name="description" content="Okno, které ví, kde je: skutečný obzor, řez zemí a průhled na druhou stranu planety.">
   <title>Krajina za oknem</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <canvas id="stage"></canvas>
+  <canvas id="stage" aria-label="Pohled na krajinu"></canvas>
+
+  <header id="status" class="chrome">
+    <h1 id="title">Krajina za oknem</h1>
+    <p id="meta"></p>
+    <p id="target"></p>
+    <p id="notice" role="status"></p>
+  </header>
+
+  <nav id="depths" class="chrome" aria-label="Hloubka pohledu"></nav>
+
+  <div id="dock" class="chrome">
+    <button type="button" id="btn-play">❚❚ Stát</button>
+    <button type="button" id="btn-sound">Zvuk</button>
+    <button type="button" id="btn-card">Pohlednice</button>
+    <button type="button" id="btn-menu" aria-expanded="false" aria-controls="sheet">Nastavení</button>
+  </div>
 
   <div id="caption" aria-live="polite"></div>
 
-  <div id="tap-hint" role="button" tabindex="0">Klepněte kamkoli pro zvuk ▸</div>
+  <aside id="sheet" hidden>
+    <div class="sheet-head"><h2>Nastavení</h2><button type="button" id="btn-close" aria-label="Zavřít">✕</button></div>
 
-  <header id="topbar">
-    <div class="topbar-group view-tabs" role="tablist" aria-label="Pohled">
-      <button type="button" class="tab-btn active" data-view="cinema" title="Filmové okno (1)">Okno</button>
-      <button type="button" class="tab-btn" data-view="radar" title="Noční radar (2)">Radar</button>
-      <button type="button" class="tab-btn" data-view="hybrid" title="Hybridní pohled (3)">Hybrid</button>
-    </div>
-
-    <div class="topbar-group telemetry-pill">
-      <span id="badge-source" class="badge">SIM</span>
-      <span id="badge-speed" class="mono-num">110 km/h</span>
-      <span id="badge-wakelock" class="wakelock-ind" title="Zámek obrazovky">◐</span>
-    </div>
-
-    <div class="topbar-group topbar-actions">
-      <button type="button" id="btn-fullscreen" class="icon-btn" title="Celá obrazovka (F)" aria-label="Celá obrazovka">⛶</button>
-      <button type="button" id="btn-panel" class="icon-btn active" title="Ovládací panel (P)" aria-label="Ovládací panel">☰</button>
-    </div>
-  </header>
-
-  <aside id="panel" aria-label="Nastavení cesty, místa a zvuku">
-    <section class="panel-section">
-      <h2>Režim</h2>
-      <div class="radio-row three-col">
-        <label class="radio-pill">
-          <input type="radio" name="drive-mode" value="place">
-          <span>Na místě</span>
-        </label>
-        <label class="radio-pill">
-          <input type="radio" name="drive-mode" value="sim" checked>
-          <span>Simulace</span>
-        </label>
-        <label class="radio-pill">
-          <input type="radio" name="drive-mode" value="gps">
-          <span>Vlak GPS</span>
-        </label>
+    <fieldset>
+      <legend>Kam koukám</legend>
+      <div class="seg" id="seg-where">
+        <button type="button" data-where="sim">Jízda nanečisto</button>
+        <button type="button" data-where="gps">Jedu (GPS)</button>
+        <button type="button" data-where="place">Stojím</button>
       </div>
-
-      <div id="place-controls" class="sub-group hidden">
-        <label class="field">
-          <span class="field-label">Poloha</span>
-          <select id="select-place"></select>
-        </label>
-        <label class="field">
-          <span class="field-label">Prostředí za oknem</span>
-          <select id="select-terrain">
-            <option value="auto">Automaticky podle polohy</option>
-            <option value="city">Město (silueta a věže)</option>
-            <option value="valley">Údolí a řeka</option>
-            <option value="mountains">Hory a štíty</option>
-            <option value="coast">Pobřeží a maják</option>
-          </select>
-        </label>
-        <div id="lbl-place-meta" class="meta-line">GPS poloha · zjišťuji…</div>
-      </div>
-
-      <div id="train-controls" class="sub-group">
-        <label class="field">
-          <span class="field-label">Trasa</span>
-          <select id="select-route"></select>
-        </label>
-
-        <div class="btn-row">
-          <button type="button" id="btn-restart" class="action-btn">Restart trasy</button>
-          <div class="scale-group" role="group" aria-label="Zrychlení času">
-            <button type="button" class="scale-btn active" data-scale="1">1×</button>
-            <button type="button" class="scale-btn" data-scale="10">10×</button>
-            <button type="button" class="scale-btn" data-scale="30">30×</button>
-            <button type="button" class="scale-btn" data-scale="60">60×</button>
-          </div>
+      <div data-show="sim gps">
+        <label>Trasa <select id="sel-route"></select></label>
+        <div class="seg" id="seg-side">
+          <button type="button" data-side="-1">Okno vlevo</button>
+          <button type="button" data-side="1">Okno vpravo</button>
         </div>
-
-        <label class="check-row">
-          <input type="checkbox" id="chk-auto-speed" checked>
-          <span>Auto rychlostní profil</span>
-        </label>
-
-        <label class="field">
-          <span class="field-head">
-            <span>Rychlost vlaku</span>
-            <span id="lbl-speed" class="mono-num">110 km/h</span>
-          </span>
-          <input type="range" id="rng-speed" min="0" max="160" step="1" value="110">
+      </div>
+      <div data-show="sim">
+        <div class="seg" id="seg-scale">
+          <button type="button" data-scale="1">1×</button>
+          <button type="button" data-scale="10">10×</button>
+          <button type="button" data-scale="60">60×</button>
+        </div>
+        <label>Kde na trati <input type="range" id="rng-pos" min="0" max="1000" step="1"></label>
+        <button type="button" id="btn-offline">Stáhnout trasu pro cestu bez signálu</button>
+      </div>
+      <div data-show="place">
+        <label>Místo <select id="sel-place"></select></label>
+        <label>Vlastní souřadnice
+          <span class="row"><input type="text" id="inp-coords" inputmode="text" placeholder="49.5938, 17.2509"><button type="button" id="btn-coords">Jít</button></span>
         </label>
       </div>
-    </section>
+      <button type="button" id="btn-compass">Držet jako průzor (kompas)</button>
+    </fieldset>
 
-    <section class="panel-section">
-      <h2>Světlo</h2>
-      <label class="check-row">
-        <input type="checkbox" id="chk-real-time" checked>
-        <span>Skutečný čas</span>
-      </label>
-
-      <label class="field">
-        <span class="field-head">
-          <span>Místní čas</span>
-          <span id="lbl-sun" class="mono-num">--:-- · --°</span>
-        </span>
-        <input type="range" id="rng-time" min="0" max="24" step="0.05" value="17.5">
-      </label>
-
-      <button type="button" id="btn-day-timelapse" class="action-btn full-btn">▶ Den za 3 min</button>
-    </section>
-
-    <section class="panel-section">
-      <h2>Počasí</h2>
-      <label class="field">
-        <select id="select-weather">
-          <option value="auto">Automaticky (Open-Meteo)</option>
+    <fieldset>
+      <legend>Světlo a počasí</legend>
+      <label>Hodina <span id="lbl-hour"></span><input type="range" id="rng-hour" min="0" max="24" step="0.1"></label>
+      <button type="button" id="btn-now">Skutečný čas</button>
+      <label>Počasí
+        <select id="sel-weather">
+          <option value="auto">Skutečné (Open-Meteo)</option>
           <option value="clear">Jasno</option>
           <option value="cloudy">Oblačno</option>
           <option value="fog">Mlha</option>
@@ -137,79 +84,39 @@
           <option value="storm">Bouřka</option>
         </select>
       </label>
-      <div id="lbl-weather-meta" class="meta-line">výchozí · 10 °C · vítr 12 km/h</div>
-    </section>
+    </fieldset>
 
-    <section class="panel-section">
-      <h2>Zvuk krajiny a hudba</h2>
+    <fieldset>
+      <legend>Zvuk</legend>
+      <label>Hlasitost <input type="range" id="rng-volume" min="0" max="100" step="1"></label>
+      <label class="check"><input type="checkbox" id="chk-melody"> Obzor hraje jako melodie</label>
+    </fieldset>
 
-      <label class="field">
-        <span class="field-head">
-          <span>Zvuk krajiny / atmosféra</span>
-          <span id="lbl-vol-ambient" class="mono-num">70 %</span>
-        </span>
-        <input type="range" id="rng-vol-ambient" min="0" max="100" step="1" value="70">
-      </label>
-
-      <div class="field">
-        <span class="field-label">Externí přehrávač (otevřít vedle aplikace)</span>
-        <div id="music-services" class="service-grid"></div>
-      </div>
-
-      <div class="field">
-        <span class="field-label">Reakce obrazu na externí hudbu (FFT)</span>
-        <div class="radio-row three-col">
-          <button type="button" class="input-btn active" data-input="off">Vypnuto</button>
-          <button type="button" class="input-btn" data-input="mic">Mikrofon</button>
-          <button type="button" class="input-btn" data-input="system">Systém</button>
-        </div>
-        <div id="lbl-ext-status" class="meta-line">Vizuál reaguje na zvuk krajiny</div>
-      </div>
-
-      <label class="check-row">
-        <input type="checkbox" id="chk-auto-boost" checked>
-        <span>Zesílit krajinu v tichu mezi skladbami</span>
-      </label>
-
-      <details id="spotify-box" class="spotify-box">
-        <summary>Spotify Connect (přímé ovládání)</summary>
-        <div id="spotify-disconnected" class="sub-group">
-          <label class="field">
-            <span class="field-label">Spotify Client ID</span>
-            <input type="text" id="inp-spotify-id" class="text-input" placeholder="Vložte Client ID ze Spotify Developer">
-          </label>
-          <div id="lbl-spotify-redirect" class="meta-line"></div>
-          <button type="button" id="btn-spotify-connect" class="action-btn full-btn">Připojit Spotify</button>
-        </div>
-        <div id="spotify-connected" class="sub-group hidden">
-          <div id="lbl-spotify-now" class="now-playing">Nic právě nehraje</div>
-          <div class="transport-row">
-            <button type="button" id="btn-sp-prev" class="icon-btn sm" title="Předchozí">⏮</button>
-            <button type="button" id="btn-sp-play" class="icon-btn sm" title="Přehrát / Pozastavit">⏯</button>
-            <button type="button" id="btn-sp-next" class="icon-btn sm" title="Další">⏭</button>
-            <button type="button" id="btn-spotify-disconnect" class="action-btn sm-btn">Odpojit</button>
-          </div>
-        </div>
-        <div id="lbl-spotify-err" class="meta-line err-line"></div>
-      </details>
-    </section>
-
-    <section class="panel-section">
-      <h2>Radar</h2>
-      <div class="radio-row">
-        <button type="button" class="theme-btn active" data-theme="amber">Jantar</button>
-        <button type="button" class="theme-btn" data-theme="ice">Led</button>
-      </div>
-    </section>
+    <p class="credits">
+      Výšky: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a>
+      (<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">zdroje dat</a>).
+      Pevniny: Natural Earth. Počasí: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.
+      Názvy míst: © přispěvatelé OpenStreetMap.<br>
+      <a href="./v1/">Předchozí verze aplikace</a>
+    </p>
   </aside>
 
-  <script src="./js/bus.js?v=4"></script>
-  <script src="./js/sun.js?v=4"></script>
-  <script src="./js/routes.js?v=4"></script>
-  <script src="./js/telemetry.js?v=4"></script>
-  <script src="./js/spotify.js?v=4"></script>
-  <script src="./js/visualizer.js?v=4"></script>
-  <script src="./js/audio-engine.js?v=4"></script>
-  <script src="./js/app.js?v=4"></script>
+  <div id="welcome">
+    <div>
+      <p class="eyebrow">Krajina za oknem</p>
+      <h2>Okno, které ví, kde je</h2>
+      <p>Skutečný obzor kolem vás, řez zemí pod vámi a průhled na druhou stranu planety. Táhněte dolů a ponořte se.</p>
+      <button type="button" data-start="here">Kde právě jsem</button>
+      <button type="button" data-start="sim">Vlakem z Olomouce do Prahy</button>
+      <button type="button" data-start="vik">Vzdálené okno: Vík na Islandu</button>
+      <button type="button" data-start="last" id="btn-last">Pokračovat</button>
+    </div>
+  </div>
+
+  <script src="./core/bus.js"></script>
+  <script src="./core/sun.js"></script>
+  <script src="./core/routes.js"></script>
+  <script src="./core/telemetry.js"></script>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>

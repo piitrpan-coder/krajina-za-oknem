@@ -546,10 +546,6 @@
       visualizer.resize();
     });
 
-    if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js').catch(function () {});
-    }
-
     // Main loop
     var lastTime = performance.now();
     var audioAccum = 0;

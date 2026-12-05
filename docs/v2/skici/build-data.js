@@ -2,7 +2,7 @@
 // Vytvoří data.js pro skici. Dotazuje se jen na veřejná místa z js/routes.js.
 const fs = require('fs'), path = require('path');
 const { elevation } = require('./tiles.js');
-const routes = require('../../../js/routes.js');
+const routes = require('../../../core/routes.js');
 const RAD = Math.PI / 180, R = 6371000;
 
 function dest(lat, lon, az, d) {

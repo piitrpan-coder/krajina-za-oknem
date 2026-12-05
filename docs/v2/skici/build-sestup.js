@@ -2,7 +2,7 @@
 // Data pro sestup.html: obzor každé 4 km podél trasy a pevniny Natural Earth (public domain).
 const fs = require('fs'), path = require('path');
 const { elevation } = require('./tiles.js');
-const routes = require('../../../js/routes.js');
+const routes = require('../../../core/routes.js');
 const RAD = Math.PI / 180, R = 6371000;
 
 function dest(lat, lon, az, d) {
@@ -26,7 +26,7 @@ async function skyline(lat, lon) {
 }
 
 function land() {
-  const geo = JSON.parse(fs.readFileSync(path.join(__dirname, 'zdroje/ne_110m_land.geojson'), 'utf8'));
+  const geo = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../assets/land.geojson'), 'utf8'));
   const rings = geo.features.flatMap(f => f.geometry.coordinates);
   const inside = (lon, lat) => {
     let c = false;
