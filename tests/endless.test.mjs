@@ -4,7 +4,7 @@ import { Director, wishLive, liveData, GRID, STRIDE, OVER } from '../src/deska/e
 import { isDrum } from '../src/deska/journey.js';
 
 const AZ = 360;
-const layers = [Array.from({ length: AZ * 2 }, (_, i) => 3 + 3 * Math.sin(i / 17))];
+const layers = [Array.from({ length: AZ / 2 }, (_, i) => 3 + 3 * Math.sin(i / 17))];
 const ground = liveData({ layers, az: 90, lat: 49.6, lon: 17.2, speedKmh: 120 });
 const sky = over => ({ weather: 'clear', sunAlt: 20, speedKmh: 120, stationary: false, rough: ground.rough, tunnel: false, shift: 0, data: ground.data, blank: false, ...over });
 

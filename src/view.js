@@ -40,13 +40,18 @@ export class View {
     this.farKey = '';
     this.far = null;
     this.time = 0;
+    this.zoom = 1;
+    this.ghost = null;
+    this.fade = 0;
     this.resize();
   }
 
   resize() {
     const r = Math.min(2, window.devicePixelRatio || 1);
     this.W = window.innerWidth; this.H = window.innerHeight;
-    this.F = Math.max(this.W, this.H) * 0.62;
+    this.lens = Math.max(this.W, this.H) * 0.62;
+    this.F = this.lens * this.zoom;
+    this.fade = 0;
     this.canvas.width = Math.round(this.W * r); this.canvas.height = Math.round(this.H * r);
     this.g.setTransform(r, 0, 0, r, 0, 0);
   }
@@ -60,6 +65,15 @@ export class View {
 
   /** Vodorovné zorné pole ve stupních. */
   get fov() { return (2 * Math.atan(this.W / 2 / this.F)) / RAD; }
+
+  /** Prolnutí: poslední snímek zůstane navrchu a pomalu zmizí. */
+  dissolve(seconds = 3) {
+    this.ghost ||= document.createElement('canvas');
+    this.ghost.width = this.canvas.width; this.ghost.height = this.canvas.height;
+    this.ghost.getContext('2d').drawImage(this.canvas, 0, 0);
+    this.fade = 1;
+    this.fadeSeconds = seconds;
+  }
 
   text(s, x, y, color = '#eee8da', size = 13, align = 'center', keep = false) {
     const g = this.g;
@@ -89,7 +103,10 @@ export class View {
     const g = this.g, { W, H } = this;
     this.time += dt;
     this.az = s.az;
-    this.pitch = pitchFor(s.depth);
+    this.zoom = s.zoom || 1;
+    this.F = this.lens * this.zoom;
+    // Při přiblížení kamera lehce vzhlédne, aby popředí nezabralo celý obraz
+    this.pitch = pitchFor(s.depth) + (this.zoom - 1) * 8 * (1 - smooth(0, 0.2, s.depth));
     g.fillStyle = '#04050a'; g.fillRect(0, 0, W, H);
 
     const below = smooth(-0.55, -0.1, s.depth);
@@ -99,6 +116,86 @@ export class View {
       g.globalAlpha = 1;
     }
     if (s.depth < -0.05) this.drawRing(s, smooth(0.05, 0.75, -s.depth));
+    if (s.look) this.drawLook(s);
+    if (this.fade > 0) {
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalAlpha = smooth(0, 1, this.fade);
+      g.drawImage(this.ghost, 0, 0);
+      g.restore();
+      this.fade -= dt / this.fadeSeconds;
+    }
+  }
+
+  /** Světlo a pohyb podle stylu Desky; váhy se prolínají spolu s hudbou. */
+  drawLook(s) {
+    const g = this.g, { W, H } = this, look = s.look, t = this.time;
+    const vignette = (a, color = '0,0,0') => {
+      const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) * 0.58);
+      v.addColorStop(0, `rgba(${color},0)`); v.addColorStop(1, `rgba(${color},${a})`);
+      g.fillStyle = v; g.fillRect(0, 0, W, H);
+    };
+    const rise = (a, color, from = 0.35) => {
+      const v = g.createLinearGradient(0, H * from, 0, H);
+      v.addColorStop(0, `rgba(${color},0)`); v.addColorStop(1, `rgba(${color},${a})`);
+      g.fillStyle = v; g.fillRect(0, 0, W, H);
+    };
+
+    if (look.smycky > 0.01) {
+      g.globalCompositeOperation = 'screen';
+      rise(look.smycky * (0.11 + 0.03 * Math.sin(t / 9)), '255,168,104', 0.2);
+      g.globalCompositeOperation = 'source-over';
+      vignette(look.smycky * 0.3, '40,12,8');
+    }
+
+    if (look.koleje > 0.01) {
+      const a = look.koleje;
+      vignette(a * 0.34);
+      if (s.pulse > 0.02) { g.globalCompositeOperation = 'screen'; rise(a * s.pulse * 0.13, '255,196,120', 0.45); g.globalCompositeOperation = 'source-over'; }
+      // Čáry rychlosti v popředí
+      const speed = clamp(s.state.speedKmh / 140), dir = s.side < 0 ? -1 : 1;
+      if (speed > 0.05 && s.depth > -0.2 && s.depth < 0.2) {
+        g.strokeStyle = `rgba(255,224,180,${a * speed * 0.2})`; g.lineWidth = 1; g.beginPath();
+        for (let i = 0; i < 30; i++) {
+          const depth = hash(i, 21), y = H * (0.68 + depth * 0.3), len = 20 + depth * 130 * speed;
+          const x = ((((hash(i, 22) + dir * t * speed * (0.15 + depth * 0.7)) % 1) + 1) % 1) * (W + len * 2) - len;
+          g.moveTo(x, y); g.lineTo(x + len, y);
+        }
+        g.stroke();
+      }
+    }
+
+    if (look.hlubina > 0.01) {
+      // V hloubce je tma sama, přitmívá se jen nad zemí
+      const a = look.hlubina, dim = 1 - 0.8 * smooth(0.15, 0.55, s.depth);
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = `rgba(88,112,205,${a * 0.5 * dim})`; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'source-over';
+      vignette(a * 0.6 * dim, '0,2,14');
+      for (let i = 0; i < 70; i++) {
+        const y = (((hash(i, 31) - t * (0.004 + hash(i, 32) * 0.012)) % 1) + 1) % 1;
+        const x = hash(i, 33) * W + Math.sin(t * 0.2 + i) * 14;
+        this.disc(x, y * H, 0.7 + hash(i, 34) * 1.4, `rgba(150,190,255,${a * 0.4 * Math.sin(y * Math.PI)})`);
+      }
+    }
+
+    if (look.mlha > 0.01) {
+      const a = look.mlha;
+      g.fillStyle = `rgba(150,170,176,${a * 0.13})`; g.fillRect(0, 0, W, H);
+      for (let i = 0; i < 5; i++) {
+        const rx = W * (0.5 + hash(i, 41) * 0.5), ry = H * (0.035 + hash(i, 42) * 0.05);
+        const x = ((((hash(i, 43) + t * (0.004 + hash(i, 44) * 0.006) * (i % 2 ? 1 : -1)) % 1) + 1) % 1) * (W + rx * 2) - rx;
+        const y = H * (0.42 + i * 0.11);
+        g.save(); g.translate(x, y); g.scale(1, ry / rx);
+        const band = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+        band.addColorStop(0, `rgba(214,226,228,${a * 0.2})`); band.addColorStop(1, 'rgba(214,226,228,0)');
+        this.disc(0, 0, rx, band); g.restore();
+      }
+      const frame = Math.floor(t * 8);
+      g.fillStyle = `rgba(255,255,255,${a * 0.2})`;
+      for (let i = 0; i < 170; i++) g.fillRect(hash(i, frame % 97) * W, hash(i + 500, frame % 89) * H, 1.4, 1.4);
+      vignette(a * 0.28, '24,34,40');
+    }
   }
 
   drawHorizonScene(s, dt) {

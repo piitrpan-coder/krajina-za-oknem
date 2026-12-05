@@ -2,7 +2,8 @@
 import { World } from './world.js';
 import { View, DEPTHS, depthForPitch } from './view.js';
 import { Sound } from './sound.js';
-import { EndlessPlayer, liveData } from './deska/endless.js';
+import { EndlessPlayer, liveData, wishLive } from './deska/endless.js';
+import { Cinema, newLook, blendLook, WAIT, SHED_M } from './cinema.js';
 import { clamp, wrap, norm, distanceKm } from './geo.js';
 
 const KZO = window.KZO;
@@ -15,7 +16,7 @@ KZO.PLACES.push(
   { id: 'zermatt', name: 'Zermatt', lat: 46.0207, lon: 7.7491, region: 'ch', terrain: 'mountains', elevationM: 1608 }
 );
 
-const defaults = { where: 'sim', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, visited: false, audio: 'deska', rhythm: 2, flow: false };
+const defaults = { where: 'sim', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, visited: false, audio: 'deska', rhythm: 2, cinema: true };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch {}
 const save = () => { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} };
@@ -35,9 +36,9 @@ const deska = new EndlessPlayer(conditions);
 deska.rhythm = settings.rhythm;
 deska.volume = settings.volume / 100;
 
-const SHED_M = 76618; // rozvodí u Třebovice na trati Olomouc – Praha
-const FLOW = { smycky: 0, koleje: 0.31, mlha: -1, hlubina: 0.66 };
-let latest = null, lastTouch = performance.now(), flowing = false;
+const cinema = new Cinema({ still: matchMedia('(prefers-reduced-motion: reduce)').matches });
+const look = newLook();
+let latest = null, lastControl = performance.now(), directing = false, zoom = 1, ownBeat = 0;
 let depth = 0, depthTarget = 0, az = null, userAz = 0, placeAz = 180;
 let playing = true, hourOverride = null, compass = null, flash = 0, notice = '', noticeUntil = 0;
 
@@ -48,7 +49,9 @@ const baseAz = st => (compass?.seen ? compass.heading : st.isStationary ? placeA
 
 /** Co se zrovna děje za oknem; z toho Deska skládá. */
 function conditions() {
-  const { state: st, az: dir } = latest;
+  const st = latest.state;
+  // Režijní kamera hudbu nemění: dokud točí ona, skládá se z pohledu z okna
+  const dir = directing ? baseAz(st) : latest.az;
   const layers = world.layers();
   const here = layers && distanceKm(world.sky.lat, world.sky.lon, st.lat, st.lon) < 8 ? layers : null;
   const onShed = !st.isStationary && st.routeId === 'olomouc-praha' && st.distM > SHED_M &&
@@ -56,7 +59,7 @@ function conditions() {
   const { data, rough } = liveData({ layers: here, az: dir, lat: st.lat, lon: st.lon, speedKmh: st.speedKmh });
   return {
     data, rough, blank: !here, weather: st.weather.kind, sunAlt: st.sunAlt, speedKmh: st.speedKmh,
-    stationary: st.isStationary, tunnel: st.inTunnel, shift: onShed ? 5 : 0, depth: flowing ? 0 : depth
+    stationary: st.isStationary, tunnel: st.inTunnel, shift: onShed ? 5 : 0, depth: directing ? 0 : depth
   };
 }
 
@@ -152,7 +155,7 @@ function syncUi() {
   mark('seg-audio', 'audio', settings.audio);
   mark('seg-rhythm', 'rhythm', settings.rhythm);
   document.querySelectorAll('[data-sound]').forEach(e => (e.hidden = e.dataset.sound !== settings.audio));
-  $('chk-flow').checked = settings.flow;
+  $('chk-cinema').checked = settings.cinema;
   $('btn-sound').classList.toggle('on', audible());
   $('btn-sound').textContent = audible() ? 'Zvuk zapnutý' : 'Zvuk vypnutý';
   $('btn-compass').classList.toggle('on', !!compass);
@@ -196,7 +199,7 @@ $('rng-volume').oninput = e => { settings.volume = Number(e.target.value); setVo
 document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async () => { settings.audio = b.dataset.audio; save(); await startAudio(); syncUi(); }));
 document.querySelectorAll('#seg-rhythm button').forEach(b => (b.onclick = () => { settings.rhythm = Number(b.dataset.rhythm); save(); deska.setRhythm(settings.rhythm); syncUi(); }));
 $('btn-new').onclick = () => { refresh(); deska.start(); syncUi(); };
-$('chk-flow').onchange = e => { settings.flow = e.target.checked; save(); };
+$('chk-cinema').onchange = e => { settings.cinema = e.target.checked; save(); };
 $('chk-melody').onchange = e => { settings.melody = sound.melody = e.target.checked; save(); };
 $('rng-hour').oninput = e => { hourOverride = Number(e.target.value); telemetry.setTimeOverride(hourOverride); };
 $('btn-now').onclick = () => { hourOverride = null; telemetry.setTimeOverride(null); };
@@ -262,8 +265,18 @@ for (const [name, value] of DEPTHS) {
 }
 
 let idleTimer = 0;
+// Jakýkoli zásah vrací obraz do ruky: zůstane tam, kde právě je
+function takeOver() {
+  lastControl = performance.now();
+  if (!directing) return;
+  directing = false;
+  userAz = wrap(az - baseAz(latest.state));
+  depthTarget = depth;
+  cinema.reset();
+}
+['pointerdown', 'keydown', 'wheel'].forEach(n => addEventListener(n, takeOver, { capture: true, passive: true }));
+
 function wake() {
-  lastTouch = performance.now();
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
@@ -279,6 +292,7 @@ stage.onpointerup = stage.onpointercancel = () => (drag = null);
 stage.onpointermove = e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  lastControl = performance.now();
   const turn = -dx * (view.fov / view.W);
   userAz = wrap(userAz + turn);
   if (az !== null) az += turn;
@@ -357,14 +371,37 @@ async function requestWake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('welcome').hidden) requestWake(); });
 
 let captionTimer = 0;
-KZO.bus.addEventListener('waypoint', ({ detail }) => {
-  if (settings.where === 'place' && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked) return;
+function showCaption(text) {
   const el = $('caption');
-  el.textContent = detail.name;
+  el.textContent = text;
   el.classList.add('show');
   clearTimeout(captionTimer);
   captionTimer = setTimeout(() => el.classList.remove('show'), 8000);
+}
+KZO.bus.addEventListener('waypoint', ({ detail }) => {
+  if (settings.where === 'place' && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked) return;
+  showCaption(detail.name);
 });
+
+/** Záběr od režie, pokud je zapnutá a obrazu se nikdo nedotýká. */
+function direct(state, dt, now) {
+  const free = settings.cinema && !compass && $('sheet').hidden && $('welcome').hidden && now - lastControl > WAIT * 1000;
+  if (!free) { if (directing) takeOver(); return null; }
+  const base = baseAz(state), layers = world.layers();
+  const onRoute = !state.isStationary && (state.mode === 'sim' || state.route.project(state.lat, state.lon).offM < 3000);
+  ownBeat += dt;
+  const style = deska.style || wishLive({
+    weather: state.weather.kind, sunAlt: state.sunAlt, speedKmh: state.speedKmh, stationary: state.isStationary
+  }, settings.rhythm);
+  const shot = cinema.update(dt, {
+    beat: deska.playing ? deska.position : ownBeat, style, base, layers, onRoute,
+    heading: state.heading, side: settings.side, stationary: state.isStationary, speedKmh: state.speedKmh,
+    distM: state.distM, routeId: state.routeId, tunnels: state.route?.tunnels,
+    sunAlt: state.sunAlt, sunAz: state.sunAz, cloud: state.weather.cloud ?? 20
+  });
+  if (!directing) { directing = true; shot.cut = true; }
+  return shot;
+}
 
 sound.onThunder = delay => setTimeout(() => (flash = 1), Math.max(0, delay));
 addEventListener('resize', () => view.resize());
@@ -384,13 +421,18 @@ function frame(now) {
   const waitingGps = (state.mode === 'gps' && !telemetry.gps.hasFix) || (state.isStationary && settings.placeId === 'gps' && !telemetry.placeTracker.gpsLocked);
   world.follow(state.lat, state.lon, !state.isStationary && moving, now);
 
-  const want = baseAz(state) + (compass?.seen ? 0 : userAz);
+  const shot = direct(state, dt, now);
+  const want = shot ? shot.az : baseAz(state) + (compass?.seen ? 0 : userAz);
   az = az === null ? want : az + wrap(want - az) * (1 - Math.exp(-dt * (compass ? 6 : 1.6)));
-  // Po chvíli bez dotyku může hloubka pohledu pomalu plout za stylem
-  const goal = settings.flow && !compass && now - lastTouch > 20000 && $('sheet').hidden ? FLOW[deska.style] : undefined;
-  flowing = goal !== undefined;
-  if (flowing) depthTarget += clamp(goal - depthTarget, -dt * 0.06, dt * 0.06);
-  depth += (depthTarget - depth) * (1 - Math.exp(-dt * 4));
+  if (shot) {
+    depthTarget = shot.depth;
+    if (shot.cut) { view.dissolve(3.5); az = shot.az; depth = shot.depth; zoom = shot.zoom; }
+    if (shot.caption) showCaption(shot.caption);
+  }
+  // Režie sestupuje mezi patry pomalu, ruka hned
+  depth += (depthTarget - depth) * (1 - Math.exp(-dt * (shot ? 0.7 : 4)));
+  zoom += ((shot ? shot.zoom : 1) - zoom) * (1 - Math.exp(-dt * (shot ? 1.5 : 3)));
+  blendLook(look, settings.cinema ? deska.style : null, dt);
   flash = Math.max(0, flash - dt * 2.5);
 
   const key = `${state.lat.toFixed(1)}/${state.lon.toFixed(1)}/${state.simDate.toDateString()}`;
@@ -404,10 +446,12 @@ function frame(now) {
     if (onRoute) routeProfile = world.routeProfile(state.route);
   }
 
+  const glints = deska.sounding();
+  const pulse = glints.reduce((p, n) => (n.inst === 'kick' ? Math.max(p, Math.exp(-n.age * 7)) : p), 0);
   const scene = {
-    state, depth, az, side: settings.side, flash, dayCurve, sunAltAt, routeProfile,
+    look, pulse, zoom, state, depth, az, side: settings.side, flash, dayCurve, sunAltAt, routeProfile,
     layers: world.layers(), sky: world.sky, land: world.land, worldError: world.error,
-    scan: sound.scan(), fov: view.fov, cities: depth > 0.4 ? view.far?.cities : null, glints: deska.sounding()
+    scan: sound.scan(), fov: view.fov, cities: depth > 0.4 ? view.far?.cities : null, glints
   };
   view.render(scene, dt);
 
@@ -463,7 +507,7 @@ if (query.has('where')) {
   if (query.has('weather')) settings.weather = query.get('weather');
   if (query.has('hour')) hourOverride = Number(query.get('hour'));
   if (query.has('az')) placeAz = Number(query.get('az'));
-  if (query.has('depth')) depth = depthTarget = clamp(Number(query.get('depth')), -1, 1);
+  if (query.has('depth')) { depth = depthTarget = clamp(Number(query.get('depth')), -1, 1); settings.cinema = false; }
   begin();
   if (query.has('pos')) { $('rng-pos').value = Number(query.get('pos')) * 1000; $('rng-pos').oninput({ target: $('rng-pos') }); }
   playing = query.get('paused') !== '1';
@@ -477,4 +521,4 @@ requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 // Pro ladění a automatické zkoušky
-window.__kzo = { settings, telemetry, world, view, sound, deska, conditions, setDepth, change, get depth() { return depth; } };
+window.__kzo = { settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };

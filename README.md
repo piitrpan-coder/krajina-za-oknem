@@ -24,6 +24,10 @@ Táhněte prstem svisle (nebo kolečkem, šipkami ↑ ↓, tlačítky):
 
 Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastaví jízdu nanečisto, `F` přepne celou obrazovku.
 
+## Režie obrazu
+
+Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí a nízké slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
+
 ## Zvuk
 
 V nastavení jsou tři volby: **Deska**, **Jen krajina** a **Ticho**.
@@ -39,7 +43,7 @@ Elektronická hudba, která se skládá za pochodu a nekončí. Styl vybírá po
 | Stání, pomalá jízda, plochý obzor nebo volba bez bicích | **Smyčky** – nestejně dlouhé smyčky |
 | Jinak za jízdy | **Koleje** – sekvencer, jehož figuru kreslí obzor |
 
-Styl se mění až po chvíli, kdy změna vydrží, a oba se přes sebe prolnou. V tunelu ztichnou bicí a zvuk se přivře, na rozvodí u Třebovice se změní tónina. Tóny se rozsvěcují na hřebeni; volba *Obraz plyne s hudbou* nechá po chvíli bez dotyku pomalu plout i hloubku pohledu.
+Styl se mění až po chvíli, kdy změna vydrží, a oba se přes sebe prolnou. V tunelu ztichnou bicí a zvuk se přivře, na rozvodí u Třebovice se změní tónina. Tóny se rozsvěcují na hřebeni;
 
 Se zhasnutým displejem hraje dál. Poloha z GPS se ale v tu chvíli nemusí obnovovat, to záleží na telefonu.
 
