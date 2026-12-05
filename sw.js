@@ -1,4 +1,4 @@
-const CACHE = 'kzo-v3';
+const CACHE = 'kzo-v4';
 
 const APP_SHELL = [
   './',

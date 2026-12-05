@@ -281,8 +281,8 @@
   var BUILT_ROUTES = RAW_ROUTES.map(buildRoute);
 
   var PLACES = [
-    { id: 'gps', name: 'Moje aktuální poloha (GPS)', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'valley', elevationM: 219, isGps: true },
-    { id: 'olomouc', name: 'Olomouc', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'valley', elevationM: 219 },
+    { id: 'gps', name: 'Moje aktuální poloha (GPS)', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'city', elevationM: 219, isGps: true },
+    { id: 'olomouc', name: 'Olomouc', lat: 49.5938, lon: 17.2509, region: 'cz', terrain: 'city', elevationM: 219 },
     { id: 'jeseniky', name: 'Jeseníky · Praděd', lat: 50.0830, lon: 17.2310, region: 'cz', terrain: 'mountains', elevationM: 1491 },
     { id: 'praha', name: 'Praha', lat: 50.0833, lon: 14.4353, region: 'cz', terrain: 'city', elevationM: 235 },
     { id: 'reykjavik', name: 'Reykjavík · pobřeží', lat: 64.1466, lon: -21.9426, region: 'is', terrain: 'coast', elevationM: 14 },

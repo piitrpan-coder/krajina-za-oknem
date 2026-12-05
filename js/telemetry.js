@@ -581,10 +581,12 @@
     this.lon = 17.2509;
     this.name = 'Olomouc';
     this.region = 'cz';
-    this.terrain = 'valley';
+    this.terrain = 'city';
+    this.terrainOverride = null;
     this.elevationM = 219;
     this.lastGeoPos = null;
     this.geoInFlight = false;
+    this.identityChanged = false;
     this.loadCache();
   }
 
@@ -687,8 +689,20 @@
         var a = json.address || {};
         var city = a.city || a.town || a.village || a.municipality || a.county || json.name;
         if (city) {
+          var prevName = self.name;
           self.name = city;
-          if (a.city) self.terrain = 'city';
+          if (a.city || a.city_district || a.suburb || a.borough) {
+            self.terrain = 'city';
+          } else if (self.elevationM >= 600) {
+            self.terrain = 'mountains';
+          } else if (self.lat > 60 && self.elevationM < 60) {
+            self.terrain = 'coast';
+          } else {
+            self.terrain = 'valley';
+          }
+          if (prevName !== self.name) {
+            self.identityChanged = true;
+          }
           self.saveCache();
         }
       })
@@ -698,12 +712,16 @@
       });
   };
 
+  PlaceTracker.prototype.setTerrainOverride = function (terrain) {
+    this.terrainOverride = terrain || null;
+  };
+
   PlaceTracker.prototype.getInfo = function (weatherElevationM) {
     var elev = this.elevationM;
     if (this.placeId === 'gps' && typeof weatherElevationM === 'number') {
       elev = weatherElevationM;
       this.elevationM = elev;
-      if (elev >= 700) this.terrain = 'mountains';
+      if (elev >= 600) this.terrain = 'mountains';
     }
     return {
       id: this.placeId,
@@ -711,7 +729,8 @@
       lat: this.lat,
       lon: this.lon,
       region: this.region,
-      terrain: this.terrain,
+      terrain: this.terrainOverride || this.terrain,
+      autoTerrain: this.terrain,
       elevationM: elev,
       gpsLocked: this.gpsLocked
     };
@@ -764,6 +783,10 @@
   Telemetry.prototype.setPlace = function (placeId) {
     this.placeTracker.setPlace(placeId);
     this._startupWpEmitted = false;
+  };
+
+  Telemetry.prototype.setTerrainOverride = function (terrain) {
+    this.placeTracker.setTerrainOverride(terrain);
   };
 
   Telemetry.prototype.setRoute = function (routeId) {
@@ -948,8 +971,9 @@
 
     // Waypoint / Place events
     if (isStationary) {
-      if (!this._startupWpEmitted || phaseChanged) {
+      if (!this._startupWpEmitted || phaseChanged || this.placeTracker.identityChanged) {
         this._startupWpEmitted = true;
+        this.placeTracker.identityChanged = false;
         KZO.emit('waypoint', {
           name: placeInfo.name,
           km: 0,

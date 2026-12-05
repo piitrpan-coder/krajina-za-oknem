@@ -966,38 +966,66 @@
     var W = this.w;
     var H = this.h;
     var portrait = this.isPortrait();
-    var place = state.place || { name: 'Olomouc', terrain: 'valley', region: 'cz' };
+    var place = state.place || { name: 'Olomouc', terrain: 'city', region: 'cz', lat: 49.6, lon: 17.2 };
     var terrain = place.terrain || 'valley';
-    var seed = routeSeed(place.name) + 223;
+    var seed = routeSeed(place.name + '_' + (place.lat || 0).toFixed(2) + '_' + (place.lon || 0).toFixed(2)) + 223;
     var wind = (state.weather && state.weather.windKmh) || 10;
-    var swayFactor = clamp(wind / 30, 0.15, 1.4);
-    var glowBoost = 1 + (audio ? audio.bass : 0) * 0.28;
-    var horizonY = H * (portrait ? 0.60 : 0.68);
+    var swayFactor = clamp(wind / 28, 0.18, 1.5);
+    var bass = audio ? audio.bass : 0;
+    var treble = audio ? audio.treble : 0;
+    var glowBoost = 1 + bass * 0.32;
+    var horizonY = H * (portrait ? 0.58 : 0.66);
 
+    // 1. COAST: open bay, sun/moon water reflection, distant lighthouse, volcanic shore
     if (terrain === 'coast') {
-      // Calm sea reflecting sky & sun
       var seaGrad = ctx.createLinearGradient(0, horizonY, 0, H);
-      seaGrad.addColorStop(0, rgbStr(lerpRgb(sky.hor, [20, 34, 52], 0.45)));
-      seaGrad.addColorStop(1, rgbStr(lerpRgb(NIGHT_SIL_RGB, [18, 28, 42], sky.daylight)));
+      seaGrad.addColorStop(0, rgbStr(lerpRgb(sky.hor, [24, 40, 62], 0.42)));
+      seaGrad.addColorStop(1, rgbStr(lerpRgb(NIGHT_SIL_RGB, [14, 24, 38], sky.daylight)));
       ctx.fillStyle = seaGrad;
       ctx.fillRect(0, horizonY, W, H - horizonY);
 
-      // Gentle shimmering ripples
-      var shimmerRgb = lerpRgb([140, 180, 210], sky.hor, 0.7);
-      for (var r = 0; r < 24; r++) {
-        var ry = horizonY + 8 + Math.pow(r / 24, 1.6) * (H - horizonY - 40);
-        var rw = 26 + hashSeed(r, seed) * 90;
-        var rx = ((hashSeed(r, seed + 1) * W + Math.sin(this.time * (0.4 + r * 0.03) + r) * 18) + W) % W;
-        ctx.fillStyle = rgbStr(shimmerRgb, 0.08 + 0.08 * sky.daylight + (audio ? audio.treble : 0) * 0.06);
-        ctx.fillRect(rx - rw * 0.5, ry, rw, 1.5);
+      // Vertical reflection pillar on water
+      var reflX = W * 0.55;
+      var reflCol = lerpRgb([140, 175, 220], sky.hor, 0.78);
+      for (var r = 0; r < 30; r++) {
+        var frac = r / 30;
+        var ry = horizonY + 5 + Math.pow(frac, 1.55) * (H - horizonY - 36);
+        var rw = (18 + frac * 110) * (0.7 + 0.5 * hashSeed(r, seed));
+        var rx = reflX + Math.sin(this.time * (0.6 + r * 0.05) + r) * (8 + frac * 24);
+        ctx.fillStyle = rgbStr(reflCol, (0.14 + 0.14 * sky.daylight + treble * 0.08) * (1 - frac * 0.45));
+        ctx.fillRect(rx - rw * 0.5, ry, rw, 1.6);
       }
 
-      // Dark coastal rocks in foreground
-      ctx.fillStyle = this.layerColor([24, 26, 28], sky, 0.04, fogAmount);
+      // Distant headland & lighthouse with slow rotating beam at dusk/night
+      var lhX = W * 0.22;
+      var lhY = horizonY + 4;
+      ctx.fillStyle = this.layerColor([36, 40, 48], sky, 0.25, fogAmount);
+      ctx.beginPath();
+      ctx.moveTo(0, lhY + 8);
+      ctx.lineTo(W * 0.32, lhY + 8);
+      ctx.quadraticCurveTo(W * 0.2, lhY - 12, 0, lhY - 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(lhX - 3, lhY - 24, 6, 22);
+
+      if (sky.daylight < 0.6) {
+        var beamPulse = Math.pow(Math.max(0, Math.sin(this.time * 0.85)), 4);
+        var beamA = clamp((0.6 - sky.daylight) * 0.9 * (0.25 + 0.75 * beamPulse), 0, 0.75);
+        var bg = ctx.createRadialGradient(lhX, lhY - 23, 1, lhX, lhY - 23, 28 + beamPulse * 34);
+        bg.addColorStop(0, 'rgba(255, 238, 175, ' + beamA.toFixed(3) + ')');
+        bg.addColorStop(1, 'rgba(255, 238, 175, 0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(lhX, lhY - 23, 28 + beamPulse * 34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Dark rocky foreground shore
+      ctx.fillStyle = this.layerColor([20, 22, 26], sky, 0.04, fogAmount);
       ctx.beginPath();
       ctx.moveTo(0, H);
       for (var x = 0; x <= W + 24; x += 24) {
-        var yn = H * 0.86 - fbm1D(x * 0.008, seed + 5, 3) * H * 0.07;
+        var yn = H * 0.86 - fbm1D(x * 0.008, seed + 5, 3) * H * 0.075;
         ctx.lineTo(x, yn);
       }
       ctx.lineTo(W, H);
@@ -1006,76 +1034,249 @@
       return;
     }
 
-    // Valley, city, or mountain foreground
-    var groundCol = terrain === 'mountains' ? [38, 48, 36] : [42, 54, 38];
-    ctx.fillStyle = this.layerColor(groundCol, sky, 0.14, fogAmount);
+    // 2. CITY: historic skyline, spires/towers, night city glow dome, lit windows
+    if (terrain === 'city') {
+      // Warm night city light-dome above skyline
+      if (sky.daylight < 0.55) {
+        var domeA = clamp((0.55 - sky.daylight) / 0.55, 0, 1) * (0.22 + bass * 0.08);
+        var dg = ctx.createRadialGradient(W * 0.5, horizonY + 20, W * 0.08, W * 0.5, horizonY + 20, W * 0.65);
+        dg.addColorStop(0, 'rgba(255, 178, 92, ' + domeA.toFixed(3) + ')');
+        dg.addColorStop(1, 'rgba(255, 178, 92, 0)');
+        ctx.fillStyle = dg;
+        ctx.fillRect(0, horizonY - H * 0.25, W, H * 0.45);
+      }
+
+      // Base city ground
+      ctx.fillStyle = this.layerColor([36, 38, 42], sky, 0.16, fogAmount);
+      ctx.fillRect(0, horizonY, W, H - horizonY);
+
+      // Back skyline row with historic towers & domes
+      var blocks = Math.max(18, Math.round(W / 44));
+      var bwStep = W / blocks;
+      for (var bi = 0; bi < blocks; bi++) {
+        var bh0 = hashSeed(bi, seed + 11);
+        var bh1 = hashSeed(bi, seed + 12);
+        var bw = bwStep * (0.85 + bh0 * 0.45);
+        var bh = 32 + bh1 * 64;
+        var bx = bi * bwStep - 4;
+        var by = horizonY + 26 - bh;
+
+        ctx.fillStyle = this.layerColor([50, 48, 52], sky, 0.22, fogAmount);
+        ctx.fillRect(bx, by, bw, bh + 30);
+
+        // Pitched historic roof
+        if (bh0 > 0.35) {
+          ctx.fillStyle = this.layerColor([74, 42, 38], sky, 0.20, fogAmount);
+          ctx.beginPath();
+          ctx.moveTo(bx - 2, by);
+          ctx.lineTo(bx + bw * 0.5, by - 10 - bh1 * 8);
+          ctx.lineTo(bx + bw + 2, by);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Occasional historic church spire / town hall tower
+        if (hashSeed(bi, seed + 29) > 0.84) {
+          var tw = 12 + bh0 * 8;
+          var th = 42 + bh1 * 38;
+          var tx = bx + bw * 0.35;
+          ctx.fillStyle = this.layerColor([46, 44, 50], sky, 0.20, fogAmount);
+          ctx.fillRect(tx, by - th, tw, th);
+          ctx.beginPath();
+          ctx.moveTo(tx - 2, by - th);
+          ctx.lineTo(tx + tw * 0.5, by - th - 28);
+          ctx.lineTo(tx + tw + 2, by - th);
+          ctx.closePath();
+          ctx.fill();
+          if (sky.daylight < 0.6) {
+            // Tower clock glow
+            ctx.fillStyle = 'rgba(255, 224, 150, 0.85)';
+            ctx.beginPath();
+            ctx.arc(tx + tw * 0.5, by - th + 12, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Warm lit apartment windows
+        if (sky.daylight < 0.62) {
+          var wVis = clamp((0.62 - sky.daylight) / 0.4, 0, 1);
+          var wCols = Math.max(2, Math.floor(bw / 10));
+          var wRows = Math.max(2, Math.floor(bh / 12));
+          for (var wr = 0; wr < wRows; wr++) {
+            for (var wc = 0; wc < wCols; wc++) {
+              var wh = hashSeed(bi * 53 + wr * 11 + wc, seed + 47);
+              if (wh < 0.38) continue;
+              var wa = clamp((0.4 + 0.55 * wh) * wVis * glowBoost, 0, 1);
+              ctx.fillStyle = wh > 0.82
+                ? 'rgba(255, 232, 178, ' + wa.toFixed(3) + ')'
+                : 'rgba(255, 198, 110, ' + wa.toFixed(3) + ')';
+              ctx.fillRect(bx + 4 + wc * (bw / wCols), by + 6 + wr * 11, 4, 5);
+            }
+          }
+        }
+      }
+
+      // Near dark rooftop / park silhouette in foreground
+      var fgCityY = H * (portrait ? 0.82 : 0.84);
+      ctx.fillStyle = this.layerColor([16, 18, 22], sky, 0.03, fogAmount);
+      ctx.fillRect(0, fgCityY, W, H - fgCityY);
+      for (var pt = 0; pt < 6; pt++) {
+        var px = (pt + 0.25) * (W / 6) + (hashSeed(pt, seed + 88) - 0.5) * 40;
+        var pr = 24 + hashSeed(pt, seed + 89) * 26;
+        var wb = Math.sin(this.time * 0.9 * swayFactor + pt) * 4 * swayFactor;
+        ctx.beginPath();
+        ctx.arc(px + wb, fgCityY - pr * 0.3, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
+    // 3. MOUNTAINS: secondary jagged ridge + valley mist + alpine pine forest + lone cabin
+    if (terrain === 'mountains') {
+      // Mid mountain ridge
+      ctx.fillStyle = this.layerColor([40, 50, 48], sky, 0.30, fogAmount);
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (var mx = 0; mx <= W + 16; mx += 16) {
+        var mn = Math.pow(Math.abs(fbm1D(mx * 0.0045, seed + 61, 4) * 2 - 1), 0.78);
+        ctx.lineTo(mx, horizonY + 14 - mn * H * 0.13);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft valley mist layer between ridges
+      var mistRgb = lerpRgb([36, 44, 56], [220, 228, 236], sky.daylight);
+      var mg = ctx.createLinearGradient(0, horizonY - 24, 0, horizonY + 56);
+      mg.addColorStop(0, rgbStr(mistRgb, 0));
+      mg.addColorStop(0.5, rgbStr(mistRgb, 0.22 + bass * 0.06));
+      mg.addColorStop(1, rgbStr(mistRgb, 0));
+      ctx.fillStyle = mg;
+      ctx.fillRect(0, horizonY - 24, W, 80);
+
+      // Lone mountain chalet with warm light
+      var cx = W * 0.68;
+      var cy = horizonY + 34;
+      ctx.fillStyle = this.layerColor([52, 42, 36], sky, 0.10, fogAmount);
+      ctx.fillRect(cx, cy - 16, 28, 16);
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, cy - 16);
+      ctx.lineTo(cx + 14, cy - 28);
+      ctx.lineTo(cx + 33, cy - 16);
+      ctx.closePath();
+      ctx.fill();
+      if (sky.daylight < 0.75) {
+        ctx.fillStyle = 'rgba(255, 212, 128, ' + clamp(0.88 * glowBoost, 0, 1).toFixed(3) + ')';
+        ctx.fillRect(cx + 6, cy - 11, 5, 5);
+        ctx.fillRect(cx + 16, cy - 11, 5, 5);
+      }
+
+      // Foreground swaying pine forest
+      var fgMtnY = H * (portrait ? 0.78 : 0.80);
+      ctx.fillStyle = this.layerColor([16, 24, 18], sky, 0.04, fogAmount);
+      ctx.fillRect(0, fgMtnY, W, H - fgMtnY);
+      var pines = Math.max(14, Math.round(W / 48));
+      for (var pi = 0; pi < pines; pi++) {
+        var ph0 = hashSeed(pi, seed + 71);
+        var ptx = (pi + 0.15 + ph0 * 0.7) * (W / pines);
+        var pth = 48 + hashSeed(pi, seed + 72) * 76;
+        var pwb = Math.sin(this.time * (0.9 + ph0 * 0.5) * swayFactor + pi * 1.4) * 5 * swayFactor;
+        ctx.beginPath();
+        ctx.moveTo(ptx + pwb, fgMtnY + 12 - pth);
+        ctx.lineTo(ptx - pth * 0.24, fgMtnY + 18);
+        ctx.lineTo(ptx + pth * 0.24, fgMtnY + 18);
+        ctx.closePath();
+        ctx.fill();
+      }
+      return;
+    }
+
+    // 4. VALLEY / VILLAGE: rolling meadow, reflective river band, village & church, swaying trees
+    ctx.fillStyle = this.layerColor([42, 56, 38], sky, 0.14, fogAmount);
     ctx.fillRect(0, horizonY, W, H - horizonY);
 
-    // Houses / skyline
-    var houseCount = terrain === 'city' ? 22 : (terrain === 'mountains' ? 5 : 10);
+    // Reflective river / lake ribbon in the valley
+    var rivY = horizonY + 26;
+    var rivH = H * 0.075;
+    var rivGrad = ctx.createLinearGradient(0, rivY, 0, rivY + rivH);
+    rivGrad.addColorStop(0, rgbStr(lerpRgb(sky.hor, [32, 48, 62], 0.35), 0.75));
+    rivGrad.addColorStop(1, rgbStr(lerpRgb(sky.zen, [20, 32, 42], 0.45), 0.65));
+    ctx.fillStyle = rivGrad;
+    ctx.fillRect(0, rivY, W, rivH);
+
+    // Peaceful village silhouettes + church spire
+    var houseCount = 9;
     var spacing = W / houseCount;
     for (var i = 0; i < houseCount; i++) {
       var h0 = hashSeed(i, seed + 3);
       var h1 = hashSeed(i, seed + 4);
       var h2 = hashSeed(i, seed + 5);
-      if (terrain !== 'city' && h0 < 0.35) continue;
-      var hw = terrain === 'city' ? (24 + h1 * 34) : (20 + h1 * 22);
-      var hh = terrain === 'city' ? (22 + h2 * 44) : (14 + h2 * 16);
-      var hx = i * spacing + h0 * 12;
-      var hy = horizonY + 12 + h1 * 18 - hh;
+      if (h0 < 0.32) continue;
+      var hw = 20 + h1 * 22;
+      var hh = 14 + h2 * 16;
+      var hx = i * spacing + h0 * 14;
+      var hy = horizonY + 14 - hh;
 
-      ctx.fillStyle = this.layerColor([56, 52, 50], sky, 0.12, fogAmount);
+      ctx.fillStyle = this.layerColor([56, 52, 50], sky, 0.14, fogAmount);
       ctx.fillRect(hx, hy, hw, hh);
-      ctx.fillStyle = this.layerColor([72, 40, 36], sky, 0.12, fogAmount);
+      ctx.fillStyle = this.layerColor([74, 40, 36], sky, 0.14, fogAmount);
       ctx.beginPath();
       ctx.moveTo(hx - 2, hy);
-      ctx.lineTo(hx + hw * 0.5, hy - (terrain === 'city' ? 8 : 10));
+      ctx.lineTo(hx + hw * 0.5, hy - 10);
       ctx.lineTo(hx + hw + 2, hy);
       ctx.closePath();
       ctx.fill();
 
-      if (sky.daylight < 0.55) {
-        var nVis = clamp((0.55 - sky.daylight) / 0.38, 0, 1);
+      if (i === 4) {
+        ctx.fillStyle = this.layerColor([50, 48, 48], sky, 0.14, fogAmount);
+        ctx.fillRect(hx + hw * 0.35, hy - 30, 8, 30);
+        ctx.beginPath();
+        ctx.moveTo(hx + hw * 0.35 - 1, hy - 30);
+        ctx.lineTo(hx + hw * 0.35 + 4, hy - 46);
+        ctx.lineTo(hx + hw * 0.35 + 9, hy - 30);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (sky.daylight < 0.58) {
+        var nVis = clamp((0.58 - sky.daylight) / 0.38, 0, 1);
         var cols = Math.max(2, Math.floor(hw / 11));
-        var rows = Math.max(1, Math.floor(hh / 14));
-        for (var rw2 = 0; rw2 < rows; rw2++) {
-          for (var cl = 0; cl < cols; cl++) {
-            var wh = hashSeed(i * 31 + rw2 * 7 + cl, seed + 19);
-            if (wh < 0.32) continue;
-            var a = clamp((0.45 + 0.5 * wh) * nVis * glowBoost, 0, 1);
-            ctx.fillStyle = 'rgba(255, 207, 122, ' + a.toFixed(3) + ')';
-            ctx.fillRect(hx + 4 + cl * (hw / cols), hy + 5 + rw2 * 11, 4, 5);
-          }
+        for (var cl = 0; cl < cols; cl++) {
+          var wh = hashSeed(i * 31 + cl, seed + 19);
+          if (wh < 0.25) continue;
+          var a = clamp((0.45 + 0.5 * wh) * nVis * glowBoost, 0, 1);
+          ctx.fillStyle = 'rgba(255, 207, 122, ' + a.toFixed(3) + ')';
+          ctx.fillRect(hx + 4 + cl * (hw / cols), hy + 5, 4, 5);
         }
       }
     }
 
-    // Wind-swaying foreground trees & silhouette ridge
+    // Wind-swaying foreground trees
     var fgY = H * (portrait ? 0.80 : 0.82);
     ctx.fillStyle = this.layerColor([20, 26, 20], sky, 0.04, fogAmount);
     ctx.beginPath();
     ctx.moveTo(0, H);
     for (var fx = 0; fx <= W + 20; fx += 20) {
-      ctx.lineTo(fx, fgY - fbm1D(fx * 0.004, seed + 41, 3) * 26);
+      ctx.lineTo(fx, fgY - fbm1D(fx * 0.004, seed + 41, 3) * 24);
     }
     ctx.lineTo(W, H);
     ctx.closePath();
     ctx.fill();
 
-    var treeCount = Math.max(7, Math.round(W / 85));
+    var treeCount = Math.max(8, Math.round(W / 80));
     for (var ti = 0; ti < treeCount; ti++) {
       var th0 = hashSeed(ti, seed + 71);
       if (th0 < 0.25) continue;
-      var tx = (ti + 0.2 + th0 * 0.6) * (W / treeCount);
-      var ty = fgY + 6;
+      var ttx = (ti + 0.2 + th0 * 0.6) * (W / treeCount);
+      var tty = fgY + 6;
       var treeH = 38 + hashSeed(ti, seed + 72) * 58;
       var windBend = Math.sin(this.time * (0.9 + th0 * 0.5) * swayFactor + ti * 1.7) * 5 * swayFactor;
 
       ctx.fillStyle = this.layerColor([16, 22, 16], sky, 0.03, fogAmount);
       ctx.beginPath();
-      ctx.moveTo(tx + windBend, ty - treeH);
-      ctx.lineTo(tx - treeH * 0.26, ty + 8);
-      ctx.lineTo(tx + treeH * 0.26, ty + 8);
+      ctx.moveTo(ttx + windBend, tty - treeH);
+      ctx.lineTo(ttx - treeH * 0.26, tty + 8);
+      ctx.lineTo(ttx + treeH * 0.26, tty + 8);
       ctx.closePath();
       ctx.fill();
     }

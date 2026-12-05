@@ -51,6 +51,7 @@
     var placeControls = document.getElementById('place-controls');
     var trainControls = document.getElementById('train-controls');
     var selectPlace = document.getElementById('select-place');
+    var selectTerrain = document.getElementById('select-terrain');
     var lblPlaceMeta = document.getElementById('lbl-place-meta');
 
     var selectRoute = document.getElementById('select-route');
@@ -300,6 +301,11 @@
       settings.placeId = selectPlace.value;
       saveSettings(settings);
       telemetry.setPlace(selectPlace.value);
+    });
+
+    selectTerrain.addEventListener('change', function () {
+      var val = selectTerrain.value;
+      telemetry.setTerrainOverride(val === 'auto' ? null : val);
     });
 
     selectRoute.addEventListener('change', function () {
@@ -575,12 +581,13 @@
       if (uiAccum >= 0.15) {
         uiAccum = 0;
         if (state.isStationary && state.place) {
+          var terrainCz = { city: 'město', valley: 'údolí', mountains: 'hory', coast: 'pobřeží' }[state.place.terrain] || 'krajina';
           badgeSource.className = 'badge' + (state.gpsStatus === 'live' ? ' live' : '');
           badgeSource.textContent = state.gpsStatus === 'live' ? 'GPS' : 'MÍSTO';
           badgeSpeed.textContent = state.place.name + ' · ' + Math.round(state.weather.tempC) + ' °C';
           lblPlaceMeta.textContent =
             (state.gpsStatus === 'live' ? 'GPS živě' : 'Vybrané místo') +
-            ' · ' + state.lat.toFixed(3) + '°N ' + state.lon.toFixed(3) + '°E' +
+            ' · ' + terrainCz +
             (typeof state.place.elevationM === 'number' ? (' · ' + state.place.elevationM + ' m') : '');
         } else {
           var spdRounded = Math.round(state.speedKmh);

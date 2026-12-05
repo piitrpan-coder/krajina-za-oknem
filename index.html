@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=3">
+  <link rel="stylesheet" href="./style.css?v=4">
 </head>
 <body>
   <canvas id="stage"></canvas>
@@ -61,6 +61,16 @@
         <label class="field">
           <span class="field-label">Poloha</span>
           <select id="select-place"></select>
+        </label>
+        <label class="field">
+          <span class="field-label">Prostředí za oknem</span>
+          <select id="select-terrain">
+            <option value="auto">Automaticky podle polohy</option>
+            <option value="city">Město (silueta a věže)</option>
+            <option value="valley">Údolí a řeka</option>
+            <option value="mountains">Hory a štíty</option>
+            <option value="coast">Pobřeží a maják</option>
+          </select>
         </label>
         <div id="lbl-place-meta" class="meta-line">GPS poloha · zjišťuji…</div>
       </div>
@@ -193,13 +203,13 @@
     </section>
   </aside>
 
-  <script src="./js/bus.js?v=3"></script>
-  <script src="./js/sun.js?v=3"></script>
-  <script src="./js/routes.js?v=3"></script>
-  <script src="./js/telemetry.js?v=3"></script>
-  <script src="./js/spotify.js?v=3"></script>
-  <script src="./js/visualizer.js?v=3"></script>
-  <script src="./js/audio-engine.js?v=3"></script>
-  <script src="./js/app.js?v=3"></script>
+  <script src="./js/bus.js?v=4"></script>
+  <script src="./js/sun.js?v=4"></script>
+  <script src="./js/routes.js?v=4"></script>
+  <script src="./js/telemetry.js?v=4"></script>
+  <script src="./js/spotify.js?v=4"></script>
+  <script src="./js/visualizer.js?v=4"></script>
+  <script src="./js/audio-engine.js?v=4"></script>
+  <script src="./js/app.js?v=4"></script>
 </body>
 </html>

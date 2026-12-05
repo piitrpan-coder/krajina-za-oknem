@@ -63,16 +63,23 @@
     return { id: 'night', label: 'Hluboká noc', short: 'noc' };
   }
 
-  function dateForLocalSolarHour(lon, baseDate, hour) {
+  function dateForLocalHour(baseDate, hour) {
     var ref = baseDate instanceof Date ? baseDate : new Date();
-    var utcMidnight = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate());
-    return new Date(utcMidnight + (hour - lon / 15) * 3600000);
+    var localMidnight = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 0, 0, 0, 0).getTime();
+    return new Date(localMidnight + hour * 3600000);
+  }
+
+  function localClockHour(date) {
+    var dt = date instanceof Date ? date : new Date(date);
+    return dt.getHours() + dt.getMinutes() / 60 + dt.getSeconds() / 3600;
+  }
+
+  function dateForLocalSolarHour(lon, baseDate, hour) {
+    return dateForLocalHour(baseDate, hour);
   }
 
   function localSolarHour(lon, date) {
-    var dt = date instanceof Date ? date : new Date(date);
-    var utcH = dt.getUTCHours() + dt.getUTCMinutes() / 60 + dt.getUTCSeconds() / 3600;
-    return ((utcH + lon / 15) % 24 + 24) % 24;
+    return localClockHour(date);
   }
 
   function dayCurve(lat, lon, date, stepMin) {
@@ -81,7 +88,7 @@
     var out = [];
     for (var m = 0; m <= 1440; m += step) {
       var h = m / 60;
-      var d = dateForLocalSolarHour(lon, ref, h);
+      var d = dateForLocalHour(ref, h);
       var pos = position(lat, lon, d);
       out.push({ hour: h, altitude: pos.altitude, azimuth: pos.azimuth });
     }
@@ -92,6 +99,8 @@
     position: position,
     phase: phase,
     dayCurve: dayCurve,
+    dateForLocalHour: dateForLocalHour,
+    localClockHour: localClockHour,
     dateForLocalSolarHour: dateForLocalSolarHour,
     localSolarHour: localSolarHour
   };
