@@ -39,16 +39,16 @@
     let piece, player;
 
     function build() {
-      player?.stop();
       piece = composeJourney(data, { rhythm: Number($('rhythm').value) });
-      player = new LivePlayer(piece);
+      if (player) player.setPiece(piece);
+      else player = new LivePlayer(piece);
       $('bar').replaceChildren(...piece.sections.map(s => {
         const d = document.createElement('div');
         d.style.flex = s.to - s.from; d.style.background = COLOR[s.style]; d.title = s.name; d.textContent = s.to - s.from < 30 ? '↑' : s.name;
         return d;
       }), Object.assign(document.createElement('span'), { id: 'cursor' }));
     }
-    $('rhythm').onchange = () => { const at = player.position, on = player.playing; build(); if (on) player.start(at); };
+    $('rhythm').onchange = build;
     $('play').onclick = () => (player.playing ? player.stop() : player.start(0));
     $('jump').onclick = () => {
       const next = piece.sections.find(s => s.from > player.position + 14);
