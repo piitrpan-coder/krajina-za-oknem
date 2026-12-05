@@ -1,5 +1,5 @@
 // Výpočty mimo hlavní vlákno: výšky z dlaždic „Terrain Tiles“ (AWS Open Data) a pevniny.
-import { DISTANCES, AZ_STEP, AZ_COUNT, RAD, destination, tileAt, terrarium, buildLayers, pointInRings, reconcile } from './geo.js';
+import { DISTANCES, AZ_STEP, AZ_COUNT, RAD, EYE_M, destination, tileAt, terrarium, buildLayers, pointInRings, reconcile } from './geo.js';
 
 const TILE_CACHE = 'kzo2-tiles';
 const BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
@@ -76,8 +76,7 @@ async function skyline({ lat, lon }) {
   }
   const h = await elevations(points);
   const ground = h[0], heights = h.slice(1);
-  // Oči o 12 m výš: trať bývá na náspu a nejbližší domy výškový model nezná
-  const layers = buildLayers(heights, ground + 12);
+  const layers = buildLayers(heights, ground + EYE_M);
   return { lat, lon, ground, heights, layers };
 }
 

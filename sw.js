@@ -1,5 +1,5 @@
 // Kostra aplikace pro cestu bez signálu. Výškové dlaždice má vlastní mezipaměť 'kzo2-tiles' (worker).
-const CACHE = 'kzo-shell-9';
+const CACHE = 'kzo-shell-10';
 
 const SHELL = [
   './', './index.html', './style.css', './manifest.json',

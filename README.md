@@ -10,6 +10,10 @@ Ambientní okno, které ví, kde je. Neopakuje to, co vidíte z vlaku: ukazuje s
 
 Server poslouchá jen na tomto počítači. Pro přístup z telefonu na stejné Wi-Fi použijte `./start.sh --lan`; GPS, kompas a offline režim ale telefon povolí jen přes HTTPS (nebo na `localhost`).
 
+## Pohyb
+
+Obzor se počítá z výšek každých 400 metrů a mezi výpočty se plynule posouvá: blízké svahy ubíhají rychle, vzdálené hřebeny skoro stojí. Za jízdy přibývají v popředí drobné značky usazené v krajině, aby byl pohyb vidět i v rovině. Značky jsou stylizované, neodpovídají skutečným stromům ani domům.
+
 ## Hloubka pohledu
 
 Táhněte prstem svisle (nebo kolečkem, šipkami ↑ ↓, tlačítky):

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AZ_COUNT, DISTANCES, LAYER_EDGES, bearing, distanceKm, destination, through, exitPoint, elevationAngle, buildLayers, ringSample, heightAlong, tileAt, terrarium, reconcile, wrap } from '../src/geo.js';
+import { AZ_COUNT, DISTANCES, LAYER_EDGES, bearing, distanceKm, destination, through, exitPoint, elevationAngle, buildLayers, ringSample, heightAlong, tileAt, terrarium, reconcile, wrap, AZ_STEP, EYE_M, shiftLayers, offsetM } from '../src/geo.js';
 
 const olomouc = { lat: 49.5938, lon: 17.2509 };
 const near = (a, b, eps) => assert.ok(Math.abs(a - b) <= eps, `${a} ≉ ${b} (±${eps})`);
@@ -65,4 +65,27 @@ test('falešná špička v podrobné dlaždici ustoupí hrubší úrovni', () =>
   assert.equal(reconcile(56, 9), 9);
   assert.equal(reconcile(1480, 1410), 1480);
   assert.equal(reconcile(3612, 3340), 3612);
+});
+
+test('posunutý obzor: v místě výpočtu se shoduje, po popojetí se blízký svah přiblíží', () => {
+  const n = DISTANCES.length, heights = new Float32Array(AZ_COUNT * n);
+  // Hřbet 100 m vysoký ve vzdálenosti kolem 2 km přímo na severu
+  for (let a = 0; a < AZ_COUNT; a++) for (let k = 0; k < n; k++) {
+    const north = DISTANCES[k] * Math.cos(a * AZ_STEP * Math.PI / 180);
+    heights[a * n + k] = 200 + 100 * Math.exp(-(((north - 2000) / 250) ** 2));
+  }
+  const sky = { heights, ground: 200 };
+  const here = shiftLayers(sky, 0, 0), exact = buildLayers(heights, 200 + EYE_M);
+  here.forEach((l, i) => l.forEach((v, a) => assert.ok(Math.abs(v - exact[i][a]) < 0.02, `${i}/${a}: ${v} × ${exact[i][a]}`)));
+  const top = layers => Math.max(...layers.map(l => l[0]));
+  const nearer = shiftLayers(sky, 0, 500), farther = shiftLayers(sky, 0, -500);
+  assert.ok(top(nearer) > top(here) * 1.2 && top(farther) < top(here) * 0.9, [top(farther), top(here), top(nearer)].join());
+  // Po sobě jdoucí malé posuny nesmí skákat
+  let last = top(here);
+  for (let m = 5; m <= 400; m += 5) { const v = top(shiftLayers(sky, 0, m)); assert.ok(Math.abs(v - last) < 0.15, `skok v ${m}: ${v - last}`); last = v; }
+});
+
+test('posun v metrech', () => {
+  const [east, north] = offsetM(50, 15, 50.001, 15.001);
+  assert.ok(Math.abs(north - 111.2) < 1 && Math.abs(east - 71.5) < 1, `${east} ${north}`);
 });

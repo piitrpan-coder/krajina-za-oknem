@@ -1,5 +1,5 @@
 // Jedna svislá osa pohledu: Shora (-1) → Obzor (0) → Řez → Průhled → Pod nohama (1).
-import { RAD, AZ_COUNT, AZ_STEP, clamp, mix, smooth, wrap, norm, bearing, distanceKm, through, exitPoint, ringSample, heightAlong } from './geo.js';
+import { RAD, AZ_COUNT, AZ_STEP, EYE_M, clamp, mix, smooth, wrap, norm, bearing, distanceKm, through, exitPoint, ringSample, heightAlong, offsetM } from './geo.js';
 
 export const DEPTHS = [['Shora', -1], ['Obzor', 0], ['Řez', 0.31], ['Průhled', 0.66], ['Pod nohama', 1]];
 const PITCH = [[0, 4], [0.31, -7], [0.66, -32], [1, -89.9]];
@@ -41,6 +41,7 @@ export class View {
     this.far = null;
     this.time = 0;
     this.zoom = 1;
+    this.track = null;
     this.ghost = null;
     this.fade = 0;
     this.resize();
@@ -237,6 +238,7 @@ export class View {
 
     if (s.layers && depth < 0.92) this.drawLayers(s, hor, solid, alpha, dt);
     else if (!s.layers && depth < 0.5) this.text(s.worldError || 'Skládám krajinu…', W / 2, H * 0.66, '#cfc8b6', 15);
+    if (depth < 0.2) this.drawGround(s, dt, alpha);
     if (depth < 0.55) this.drawWeather(s, dt, (1 - smooth(0.15, 0.5, depth)) * alpha);
 
     const section = smooth(0.08, 0.27, depth) * (1 - smooth(0.4, 0.58, depth));
@@ -337,6 +339,48 @@ export class View {
     }
 
     if (depth < 0.12) this.drawLandmarks(s, ex, 1 - depth / 0.12);
+  }
+
+  /**
+   * Popředí: značky pevně usazené v krajině (stébla, keře, v noci světla). Hřebeny se
+   * v rovině hýbou nepatrně, teprve na nich je vidět, že se jede.
+   */
+  drawGround(s, dt, alpha) {
+    const st = s.state;
+    if (!this.track) this.track = { lat: st.lat, lon: st.lon, east: 0, north: 0 };
+    const t = this.track, [de, dn] = offsetM(t.lat, t.lon, st.lat, st.lon), step = Math.hypot(de, dn);
+    t.lat = st.lat; t.lon = st.lon;
+    if (step < 500) { t.east += de; t.north += dn; }
+    // Při zrychleném čase by značky jen blikaly
+    const pace = dt > 0 ? step / dt : 0;
+    const fade = (1 - smooth(0.08, 0.2, Math.max(0, s.depth))) * (1 - smooth(90, 160, pace)) * alpha;
+    if (st.isStationary || st.inTunnel || fade < 0.02) return;
+
+    const g = this.g, { W, H } = this, CELL = 24, REACH = 420;
+    const light = smooth(-9, 8, st.sunAlt), half = this.fov / 2 + 4;
+    const colour = blend([120, 138, 190], [255, 220, 168], light);
+    for (let i = Math.floor((t.east - REACH) / CELL); i <= (t.east + REACH) / CELL; i++) {
+      for (let j = Math.floor((t.north - REACH) / CELL); j <= (t.north + REACH) / CELL; j++) {
+        const kind = hash(i * 0.731 + j * 0.113, 61);
+        if (kind > 0.62) continue;
+        const east = (i + hash(i + j * 57.3, 62)) * CELL - t.east, north = (j + hash(i * 31.7 + j, 63)) * CELL - t.north;
+        const d = Math.hypot(east, north);
+        if (d < 22 || d > REACH) continue;
+        const az = Math.atan2(east, north) / RAD;
+        if (Math.abs(wrap(az - this.az)) > half) continue;
+        const foot = this.project(az, -Math.atan(EYE_M / d) / RAD);
+        if (!foot || foot[1] > H + 40 || foot[0] < -40 || foot[0] > W + 40) continue;
+        const a = fade * smooth(22, 45, d) * (1 - smooth(REACH * 0.5, REACH, d));
+        if (st.sunAlt < -3 && kind < 0.07) {
+          const r = clamp(130 / d, 0.9, 3.4);
+          this.disc(foot[0], foot[1], r * 3, `rgba(255,190,110,${a * 0.16})`); this.disc(foot[0], foot[1], r, `rgba(255,210,140,${a * 0.95})`);
+          continue;
+        }
+        const tall = 1 + hash(i + j * 13.1, 64) * (kind < 0.1 ? 7 : 2.2);
+        const top = this.project(az, Math.atan((tall - EYE_M) / d) / RAD);
+        if (top) this.line([foot, top], `rgba(${colour[0] | 0},${colour[1] | 0},${colour[2] | 0},${a * 0.55})`, clamp(90 / d, 0.8, 3.2));
+      }
+    }
   }
 
   /** Jména vrcholů ve směru pohledu, s poznámkou, jestli jsou schované. */

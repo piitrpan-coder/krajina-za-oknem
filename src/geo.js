@@ -72,6 +72,39 @@ export function buildLayers(heights, eye) {
   });
 }
 
+const STEP_LOG = Math.log(1.065);
+const LAYER_OF = DISTANCES.map(d => LAYER_EDGES.findIndex(e => e > d) - 1);
+export const EYE_M = 12; // oči o něco výš: trať bývá na náspu a nejbližší domy výškový model nezná
+
+/**
+ * Obzor viděný z místa posunutého o (east, north) metrů od bodu výpočtu. Převzorkuje
+ * známé výšky, takže blízké hřebeny ubíhají rychle a vzdálené skoro stojí, i se zakrýváním.
+ */
+export function shiftLayers(sky, east, north) {
+  const { heights, ground } = sky, n = DISTANCES.length, first = DISTANCES[0];
+  const height = (x, y) => {
+    const r = Math.hypot(x, y), f = norm(Math.atan2(x, y) / RAD) / AZ_STEP, i = Math.floor(f), u = f - i;
+    const a = (i % AZ_COUNT) * n, b = ((i + 1) % AZ_COUNT) * n;
+    if (r <= first) return mix(ground, mix(heights[a], heights[b], u), r / first);
+    const k = Math.min(n - 2, Math.floor(Math.log(r / first) / STEP_LOG));
+    const t = Math.min(1, (r - DISTANCES[k]) / (DISTANCES[k + 1] - DISTANCES[k]));
+    return mix(mix(heights[a + k], heights[a + k + 1], t), mix(heights[b + k], heights[b + k + 1], t), u);
+  };
+  const eye = height(east, north) + EYE_M;
+  const layers = LAYER_EDGES.slice(0, -1).map(() => new Float32Array(AZ_COUNT).fill(-30));
+  for (let a = 0; a < AZ_COUNT; a++) {
+    const sin = Math.sin(a * AZ_STEP * RAD), cos = Math.cos(a * AZ_STEP * RAD);
+    for (let k = 0; k < n; k++) {
+      const d = DISTANCES[k], angle = elevationAngle(height(east + d * sin, north + d * cos), eye, d), out = layers[LAYER_OF[k]];
+      if (angle > out[a]) out[a] = angle;
+    }
+  }
+  return layers;
+}
+
+/** Posun v metrech na východ a na sever mezi dvěma blízkými body. */
+export const offsetM = (lat0, lon0, lat, lon) => [wrap(lon - lon0) * RAD * EARTH_M * Math.cos(lat0 * RAD), (lat - lat0) * RAD * EARTH_M];
+
 /** Lineární interpolace v kruhovém poli po AZ_STEP stupních. */
 export function ringSample(arr, az) {
   const f = norm(az) / AZ_STEP, i = Math.floor(f), t = f - i;

@@ -1,5 +1,7 @@
 // Drží to, co víme o okolí: obzor v místě, profil trasy, pevniny. Počítá worker.
-import { distanceKm, mix, clamp } from './geo.js';
+import { distanceKm, mix, clamp, shiftLayers, offsetM } from './geo.js';
+
+const REACH_M = 1500; // dál se už posunutému obzoru nedá věřit
 
 export class World {
   constructor() {
@@ -12,6 +14,7 @@ export class World {
     this.busy = false;
     this.error = '';
     this.retryAt = 0;
+    this.pos = null;          // kde právě jsme
     this.routeProfiles = new Map();
     this.land = null;
     this.worker.onmessage = ({ data }) => {
@@ -32,10 +35,11 @@ export class World {
     });
   }
 
-  /** Obzor přepočítá, jen když jsme se dost posunuli. */
+  /** Obzor přepočítá, jen když jsme se dost posunuli; mezitím se posouvá z posledního. */
   follow(lat, lon, moving, now) {
+    this.pos = { lat, lon };
     if (this.busy || now < this.retryAt) return;
-    const limitKm = moving ? 1.2 : 0.15;
+    const limitKm = moving ? 0.4 : 0.15;
     if (this.sky && distanceKm(this.sky.lat, this.sky.lon, lat, lon) < limitKm) return;
     this.busy = true;
     this.call('skyline', { lat, lon })
@@ -53,12 +57,25 @@ export class World {
       .finally(() => (this.busy = false));
   }
 
-  /** Vrstvy obzoru s prolnutím mezi dvěma polohami. */
+  /** Vrstvy obzoru z aktuálního místa, s prolnutím mezi dvěma výpočty. */
   layers() {
     if (!this.sky) return null;
     const t = clamp((performance.now() - this.skyAt) / 2500);
-    if (!this.prevSky || t >= 1) return this.sky.layers;
-    return this.sky.layers.map((l, i) => l.map((v, a) => mix(this.prevSky.layers[i][a], v, t)));
+    const now = this.seenFrom(this.sky);
+    if (!this.prevSky || t >= 1) return now;
+    const before = this.seenFrom(this.prevSky);
+    return now.map((l, i) => l.map((v, a) => mix(before[i][a], v, t)));
+  }
+
+  seenFrom(sky) {
+    if (!this.pos) return sky.layers;
+    let [east, north] = offsetM(sky.lat, sky.lon, this.pos.lat, this.pos.lon);
+    const far = Math.hypot(east, north);
+    if (far > REACH_M) { east *= REACH_M / far; north *= REACH_M / far; }
+    const seen = (sky.seen ||= { east: 0, north: 0, layers: sky.layers });
+    // Přepočet jen po znatelném posunu; v klidu zůstává přesný původní obzor
+    if (Math.hypot(east - seen.east, north - seen.north) >= 1) Object.assign(seen, { east, north, layers: shiftLayers(sky, east, north) });
+    return seen.layers;
   }
 
   routeProfile(route) {

@@ -507,7 +507,8 @@ if (query.has('where')) {
   if (query.has('weather')) settings.weather = query.get('weather');
   if (query.has('hour')) hourOverride = Number(query.get('hour'));
   if (query.has('az')) placeAz = Number(query.get('az'));
-  if (query.has('depth')) { depth = depthTarget = clamp(Number(query.get('depth')), -1, 1); settings.cinema = false; }
+  // Zadaná hloubka se drží, dokud se obrazu někdo nedotkne; do nastavení se to neukládá
+  if (query.has('depth')) { depth = depthTarget = clamp(Number(query.get('depth')), -1, 1); lastControl = Infinity; }
   begin();
   if (query.has('pos')) { $('rng-pos').value = Number(query.get('pos')) * 1000; $('rng-pos').oninput({ target: $('rng-pos') }); }
   playing = query.get('paused') !== '1';
