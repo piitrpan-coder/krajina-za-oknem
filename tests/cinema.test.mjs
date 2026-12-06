@@ -82,3 +82,24 @@ test('světlo stylu se prolíná', () => {
   blendLook(look, null, 60);
   assert.ok(Object.values(look).every(v => v === 0));
 });
+
+test('stanice, počasí a východ či západ Slunce mají vlastní scény', () => {
+  const points = [{ name: 'Start', stop: true, distM: 0 }, { name: 'Zábřeh', stop: true, distM: 8000 }, { name: 'Cíl', stop: true, distM: 20000 }];
+  assert.equal(eventFor(view({ points, distM: 7800, sunAlt: 30 })).id, 'stanice Zábřeh');
+  assert.equal(eventFor(view({ points, distM: 7800, sunAlt: 30 })).caption, 'Zábřeh');
+  assert.equal(eventFor(view({ points, distM: 5000, sunAlt: 30 })), null);
+  assert.equal(eventFor(view({ points, distM: 0, sunAlt: 30 })), null, 'z výchozí stanice se nic nehlásí');
+  assert.equal(eventFor(view({ points, distM: 7800, sunAlt: 30, onRoute: false })), null);
+  assert.equal(eventFor(view({ weather: 'fog', sunAlt: 30 })).caption, 'Mlha nad krajem');
+  assert.equal(eventFor(view({ weather: 'rain', sunAlt: 30 })).id, 'počasí rain');
+  assert.equal(eventFor(view({ weather: 'clear', sunAlt: 30 })), null);
+  assert.equal(eventFor(view({ sunAlt: 2, morning: true })).caption, 'Slunce vychází');
+  assert.equal(eventFor(view({ sunAlt: 2, morning: false })).caption, 'Slunce zapadá');
+  // tunel má přednost před počasím
+  assert.equal(eventFor(view({ tunnels, distM: 4900, weather: 'fog' })).id, 'tunel Zkušební tunel');
+});
+
+test('scéna s počasím se neopakuje hned a nahradí běžný záběr jen jednou', () => {
+  const { cuts } = run(300, () => view({ weather: 'rain', sunAlt: 30 }));
+  assert.equal(cuts.filter(c => c.caption === 'Prší').length, 1);
+});

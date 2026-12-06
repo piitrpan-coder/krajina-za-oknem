@@ -63,9 +63,17 @@ export function openOffset(layers, az, reach = 40) {
   return best;
 }
 
-/** Co se blíží a stojí za samostatný záběr. */
+const WEATHER_SCENE = {
+  fog: { caption: 'Mlha nad krajem', shot: shot('mlha', 0, 'base', [1.35, 1.1], 0.2, 4) },
+  rain: { caption: 'Prší', shot: shot('dest', 0, 'base', [1.1, 1.25], 0.3, 4) },
+  storm: { caption: 'Bouřka', shot: shot('dest', 0, 'base', [1.1, 1.3], 0.2, 4) },
+  snow: { caption: 'Sněží', shot: shot('dest', 0, 'base', [1.05, 1.2], 0.3, 4) }
+};
+export const STATION_M = 350; // m od zastávky, kdy se jí věnuje samostatný záběr
+
+/** Co se blíží a stojí za samostatný záběr; nahoře je to, co nejde odložit. */
 export function eventFor(input) {
-  const { onRoute, stationary, speedKmh, distM, tunnels = [], routeId, sunAlt, cloud } = input;
+  const { onRoute, stationary, speedKmh, distM, tunnels = [], points = [], routeId, sunAlt, cloud, weather, morning } = input;
   if (onRoute && !stationary && speedKmh > 20) {
     const reach = (speedKmh / 3.6) * 18;
     const t = tunnels.find(t => distM >= t.startM - reach && distM <= t.endM);
@@ -73,7 +81,13 @@ export function eventFor(input) {
     if (routeId === 'olomouc-praha' && distM >= SHED_M - reach * 1.5 && distM <= SHED_M + 600)
       return { id: 'rozvodí', caption: 'Hlavní evropské rozvodí', shot: shot('rozvodi', 0.31, 'base', [1, 1], 0, 3) };
   }
-  if (sunAlt > -3 && sunAlt < 6 && cloud < 70) return { id: 'slunce', caption: 'Slunce nízko nad obzorem', shot: shot('slunce', 0, 'sun', [1.2, 1.5], 0, 4) };
+  if (onRoute) {
+    const stop = points.find((p, k) => p.stop && k > 0 && Math.abs(p.distM - distM) < STATION_M);
+    if (stop) return { id: `stanice ${stop.name}`, caption: stop.name, shot: shot('stanice', 0, 'base', [1.15, 1], 0.35, 3) };
+  }
+  const scene = WEATHER_SCENE[weather];
+  if (scene) return { id: `počasí ${weather}`, caption: scene.caption, shot: scene.shot };
+  if (sunAlt > -3 && sunAlt < 6 && cloud < 70) return { id: 'slunce', caption: morning ? 'Slunce vychází' : 'Slunce zapadá', shot: shot('slunce', 0, 'sun', [1.2, 1.5], 0, 4) };
   return null;
 }
 

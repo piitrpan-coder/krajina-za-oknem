@@ -57,7 +57,7 @@ const narrator = new Narrator({
 
 const cinema = new Cinema({ still: matchMedia('(prefers-reduced-motion: reduce)').matches });
 const look = newLook();
-let latest = null, lastControl = performance.now(), directing = false, zoom = 1, ownBeat = 0;
+let demo = false, latest = null, lastControl = performance.now(), directing = false, zoom = 1, ownBeat = 0;
 let depth = 0, depthTarget = 0, az = null, userAz = 0, placeAz = 180;
 let playing = true, hourOverride = null, compass = null, flash = 0, notice = '', noticeUntil = 0;
 
@@ -223,6 +223,11 @@ document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async (
 document.querySelectorAll('#seg-rhythm button').forEach(b => (b.onclick = () => { settings.rhythm = Number(b.dataset.rhythm); save(); deska.setRhythm(settings.rhythm); syncUi(); }));
 $('btn-new').onclick = () => { refresh(); deska.start(); syncUi(); };
 document.querySelectorAll('#seg-saver button').forEach(b => (b.onclick = () => { settings.saver = b.dataset.saver; save(); syncUi(); }));
+$('btn-demo').onclick = () => {
+  settings.cinema = true; save();
+  demo = true; lastControl = -Infinity;
+  toggleSheet(false); showCaption('Ukázka režie: dotykem ji ukončíte'); syncUi();
+};
 $('chk-cinema').onchange = e => { settings.cinema = e.target.checked; save(); };
 $('chk-dil').onchange = e => {
   settings.dil = e.target.checked;
@@ -300,6 +305,7 @@ let idleTimer = 0;
 // Jakýkoli zásah vrací obraz do ruky: zůstane tam, kde právě je
 function takeOver() {
   lastControl = performance.now();
+  demo = false;
   if (!directing) return;
   directing = false;
   userAz = wrap(az - baseAz(latest.state));
@@ -423,7 +429,7 @@ KZO.bus.addEventListener('waypoint', ({ detail }) => {
 function direct(state, dt, now) {
   // Kdo stojí tam, kde opravdu je, má mít obraz v klidu
   const resting = state.mode === 'gps' && state.isStationary;
-  const free = settings.cinema && !compass && !resting && $('sheet').hidden && now - lastControl > WAIT * 1000;
+  const free = settings.cinema && !compass && (!resting || demo) && $('sheet').hidden && now - lastControl > WAIT * 1000;
   if (!free) { if (directing) takeOver(); return null; }
   const base = baseAz(state), layers = world.layers();
   const onRoute = !state.isStationary && (state.mode === 'sim' || state.route.project(state.lat, state.lon).offM < 3000);
@@ -435,7 +441,8 @@ function direct(state, dt, now) {
     beat: deska.playing ? deska.position : ownBeat, style, base, layers, onRoute,
     heading: state.heading, side: settings.side, stationary: state.isStationary, speedKmh: state.speedKmh,
     distM: state.distM, routeId: state.routeId, tunnels: state.route?.tunnels,
-    sunAlt: state.sunAlt, sunAz: state.sunAz, cloud: state.weather.cloud ?? 20
+    sunAlt: state.sunAlt, sunAz: state.sunAz, cloud: state.weather.cloud ?? 20,
+    points: state.route?.points, weather: state.weather.kind, morning: KZO.Sun.localSolarHour(state.lon, state.simDate) < 12
   });
   if (!directing) { directing = true; shot.cut = true; }
   return shot;

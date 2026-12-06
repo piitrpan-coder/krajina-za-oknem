@@ -30,7 +30,7 @@ Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastav
 
 ## Režie obrazu
 
-Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí a nízké slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. V režimu *Podle GPS* režie při delším stání nezasahuje, obraz zůstává v klidu. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
+Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí, průjezd zastávkou (do 350 m od ní), mlha, déšť, sníh a bouřka a východ či západ Slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. V režimu *Podle GPS* režie při delším stání nezasahuje, obraz zůstává v klidu. Tlačítko *Spustit ukázku režie hned* ji zapne bez čekání i při stání v režimu GPS, do prvního dotyku. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
 
 ## Dokument: pilotní díl
 
