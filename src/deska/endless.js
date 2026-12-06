@@ -2,7 +2,9 @@
 import { compose, STYLES } from './composer.js';
 import { presence, weigh, isDrum } from './journey.js';
 import { LivePlayer, LEVEL } from './live.js';
+import { arcLevel, lifted, gate } from './arc.js';
 import { ringSample, clamp, mix, smooth } from '../geo.js';
+export { arcLevel };
 
 export const GRID = 20 / 3;      // s, společný násobek taktů; jen sem smí spadnout začátek úseku
 export const STRIDE = 7 * GRID;  // vzdálenost začátků úseků
@@ -51,9 +53,16 @@ export class Director {
     this.section = null;
     this.changed = null;
     this.inTunnel = false;
+    this.lift = 0;
   }
 
+  /** Síla hudby teď: oblouk, který terén a tunel mohou zvednout. */
+  level(now) { return lifted(arcLevel(now), this.lift); }
+
   advance(now, c) {
+    // Členitý obzor a tunel hudbu pozvolna zvedají
+    const goal = 0.25 * smooth(1, 8, c.rough ?? 0) + (c.tunnel ? 0.15 : 0);
+    this.lift += (goal - this.lift) * 0.05;
     if (!this.section) this.plan(0, wishLive(c, this.rhythm), c);
     const here = this.section;
     const style = wishLive(c, this.rhythm, here.style);
@@ -92,7 +101,7 @@ export class Director {
     const piece = compose(c.data, style, section.seed, { seconds: STRIDE + OVER, shift: c.shift, open: true, t0: start - section.runStart });
     for (const e of piece.events) {
       const rise = prev && !carry ? presence(e, e.t, OVER) : 1;
-      const vel = weigh(e, style, this.rhythm) * Math.sqrt(rise);
+      const vel = weigh(e, style, this.rhythm) * Math.sqrt(rise) * gate(e, this.level(start + e.t));
       if (vel >= 0.015) this.queue.push({ ...e, t: start + e.t, vel });
     }
     // Přechod přes rozvodí dostane znamení
@@ -148,6 +157,8 @@ export class EndlessPlayer extends LivePlayer {
   }
 
   get style() { const id = this.playing && this.director.styleAt(this.position); return id || null; }
+  /** Síla hudby 0–1, podle ní se ladí i obraz. */
+  get arc() { return this.playing && this.director ? this.director.level(this.position) : 0; }
   get styleName() { const id = this.style; return id ? STYLES[id].name : ''; }
   get target() { return LEVEL * (this.volume / 0.7) * (this.ducked ? 0.4 : 1); }
 

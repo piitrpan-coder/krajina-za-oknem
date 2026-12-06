@@ -118,6 +118,7 @@ export class View {
     }
     if (s.depth < -0.05) this.drawRing(s, smooth(0.05, 0.75, -s.depth));
     if (s.look) this.drawLook(s);
+    if (s.look && !s.saver) this.drawGrade(s);
     if (this.fade > 0) {
       g.save();
       g.setTransform(1, 0, 0, 1, 0, 0);
@@ -125,6 +126,78 @@ export class View {
       g.drawImage(this.ghost, 0, 0);
       g.restore();
       this.fade -= dt / this.fadeSeconds;
+    }
+  }
+
+  /** Jemné zrno: malá dlaždice šumu, která se jen posouvá, takže nic nepočítá po bodech. */
+  grain() {
+    if (this._grain) return this._grain;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d'), img = g.createImageData(128, 128);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = hash(i, 71) > 0.5 ? 255 : 0;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = Math.floor(hash(i, 72) * 30);
+    }
+    g.putImageData(img, 0, 0);
+    return (this._grain = this.g.createPattern(c, 'repeat'));
+  }
+
+  /**
+   * Barva a světlo podle síly hudby (arc 0–1): v tichu chladno a zrnitě, na vrcholu teplo a záře.
+   * Měkké plochy se kreslí na malé plátno a jedním tahem natáhnou, jen zrno jde přímo; v úsporném obrazu nic z toho.
+   */
+  drawGrade(s) {
+    const g = this.g, { W, H } = this, arc = clamp(s.arc ?? 0), st = s.state, depth = Math.max(0, s.depth);
+    const above = 1 - smooth(0.1, 0.5, depth); // pod povrch se barva už nevtírá
+    if (above < 0.02) return;
+    const k = 0.25, w = Math.max(8, Math.round(W * k)), h = Math.max(8, Math.round(H * k));
+    this.soft ||= document.createElement('canvas');
+    if (this.soft.width !== w || this.soft.height !== h) { this.soft.width = w; this.soft.height = h; }
+    const q = this.soft.getContext('2d');
+    q.setTransform(1, 0, 0, 1, 0, 0); q.clearRect(0, 0, w, h);
+    const X = v => v * k;
+    const cool = (1 - arc) * above, warm = smooth(0.45, 1, arc) * above;
+
+    // Chlad nahoře a v tichu, teplo dole a na vrcholu: jeden přechod
+    const tone = q.createLinearGradient(0, 0, 0, h);
+    tone.addColorStop(0, `rgba(66,92,150,${0.14 * cool})`); tone.addColorStop(0.35, `rgba(66,92,150,${0.1 * cool})`);
+    tone.addColorStop(1, `rgba(255,150,80,${0.2 * warm + 0.04 * cool})`);
+    q.fillStyle = tone; q.fillRect(0, 0, w, h);
+
+    // Opar nad obzorem: vzdálenost se zjemní, v tichu víc
+    const hz = this.project(this.az, 0);
+    if (hz) {
+      const y = X(hz[1]), span = h * 0.2, c = st.sunAlt > -4 ? '224,214,200' : '120,140,190', haze = (0.05 + 0.1 * (1 - arc)) * above;
+      const v = q.createLinearGradient(0, y - span, 0, y + span * 0.6);
+      v.addColorStop(0, `rgba(${c},0)`); v.addColorStop(0.7, `rgba(${c},${haze})`); v.addColorStop(1, `rgba(${c},0)`);
+      q.fillStyle = v; q.fillRect(0, y - span, w, span * 1.6);
+    }
+
+    // Záře kolem Slunce: roste s hudbou, přes mraky slábne, nízko nad obzorem je nejsilnější
+    if (st.sunAlt > -4) {
+      const p = this.project(st.sunAz, st.sunAlt);
+      if (p && p[0] > -W * 0.4 && p[0] < W * 1.4) {
+        const clear = 1 - 0.75 * clamp((st.weather?.cloud ?? 20) / 100);
+        const low = 1 + 0.8 * (1 - smooth(0, 14, Math.max(0, st.sunAlt)));
+        const a = Math.min(0.5, 0.2 * (0.3 + 0.7 * arc) * clear * low * above), r = X(Math.min(W, H) * (0.4 + 0.35 * arc) * Math.sqrt(this.zoom));
+        const v = q.createRadialGradient(X(p[0]), X(p[1]), 0, X(p[0]), X(p[1]), r);
+        v.addColorStop(0, `rgba(255,226,170,${a})`); v.addColorStop(1, 'rgba(255,226,170,0)');
+        q.fillStyle = v; q.fillRect(0, 0, w, h);
+      }
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = true;
+    g.drawImage(this.soft, 0, 0, w, h, 0, 0, this.canvas.width, this.canvas.height); g.restore();
+
+    // Zrno jen v tišších místech; každé tři snímky jiný posun
+    const grain = smooth(0.75, 0.15, arc) * above * 0.8;
+    if (grain > 0.03) {
+      this.grainFrame = (this.grainFrame ?? 0) + 1;
+      if (this.grainFrame % 3 === 1 || !this.grainAt) this.grainAt = [Math.floor(hash(this.grainFrame, 5) * 128), Math.floor(hash(this.grainFrame, 6) * 128)];
+      const [dx, dy] = this.grainAt;
+      g.save(); g.translate(-dx, -dy); g.globalAlpha = grain; g.fillStyle = this.grain();
+      g.fillRect(dx, dy, W, H); g.restore();
     }
   }
 

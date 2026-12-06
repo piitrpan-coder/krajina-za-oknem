@@ -18,7 +18,7 @@ KZO.PLACES.push(
   { id: 'zermatt', name: 'Zermatt', lat: 46.0207, lon: 7.7491, region: 'ch', terrain: 'mountains', elevationM: 1608 }
 );
 
-const defaults = { where: 'gps', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, sound: true, audio: 'deska', rhythm: 2, cinema: true, dil: false };
+const defaults = { where: 'gps', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, sound: true, audio: 'deska', rhythm: 2, cinema: true, dil: false, saver: 'auto' };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch {}
 settings.where = 'gps'; // aplikace vždy začíná podle skutečné polohy; jízdu nanečisto i místa volí nastavení
@@ -175,6 +175,7 @@ function syncUi() {
   mark('seg-rhythm', 'rhythm', settings.rhythm);
   document.querySelectorAll('[data-sound]').forEach(e => (e.hidden = e.dataset.sound !== settings.audio));
   $('chk-cinema').checked = settings.cinema;
+  mark('seg-saver', 'saver', settings.saver);
   $('chk-dil').checked = settings.dil;
   $('dil-tools').hidden = !settings.dil;
   $('lbl-voice').textContent = narrator.hasVoice ? `Hlas: ${narrator.voiceName}` : 'Český hlas v tomto zařízení není, ukážou se jen titulky.';
@@ -221,6 +222,7 @@ $('rng-volume').oninput = e => { settings.volume = Number(e.target.value); setVo
 document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async () => { settings.audio = b.dataset.audio; settings.sound = true; save(); await startAudio(); syncUi(); }));
 document.querySelectorAll('#seg-rhythm button').forEach(b => (b.onclick = () => { settings.rhythm = Number(b.dataset.rhythm); save(); deska.setRhythm(settings.rhythm); syncUi(); }));
 $('btn-new').onclick = () => { refresh(); deska.start(); syncUi(); };
+document.querySelectorAll('#seg-saver button').forEach(b => (b.onclick = () => { settings.saver = b.dataset.saver; save(); syncUi(); }));
 $('chk-cinema').onchange = e => { settings.cinema = e.target.checked; save(); };
 $('chk-dil').onchange = e => {
   settings.dil = e.target.checked;
@@ -446,8 +448,31 @@ addEventListener('resize', () => view.resize());
 const sunAltAt = (lat, lon, date) => KZO.Sun.position(lat, lon, date).altitude;
 let last = performance.now(), slow = 1, dayKey = '', dayCurve = [];
 
+// Úsporný obraz: ručně, nebo sám při pomalém kreslení či slabé baterii
+const saver = { slow: false, battery: false, frame: 1000 / 60, trouble: 0 };
+const saverOn = () => settings.saver === 'on' || (settings.saver === 'auto' && (saver.slow || saver.battery));
+function watchLoad(raw) {
+  // Probuzení z uspání a první snímky se nepočítají
+  if (raw > 250) return (saver.trouble = 0);
+  saver.frame += (raw - saver.frame) * 0.05;
+  saver.trouble = saver.frame > 30 ? saver.trouble + raw / 1000 : 0;
+  if (!saver.slow && saver.trouble > 8) {
+    saver.slow = true;
+    if (settings.saver === 'auto') say('Obraz se kreslí pomalu, zapnul jsem úsporný obraz.', 8000);
+  }
+}
+navigator.getBattery?.().then(b => {
+  const check = () => {
+    const low = !b.charging && b.level < 0.2;
+    if (low && !saver.battery && settings.saver === 'auto') say('Slabá baterie, zapnul jsem úsporný obraz.', 8000);
+    saver.battery = low;
+  };
+  ['levelchange', 'chargingchange'].forEach(n => b.addEventListener(n, check)); check();
+}).catch(() => {});
+
 function frame(now) {
   requestAnimationFrame(frame);
+  watchLoad(now - last);
   const dt = clamp((now - last) / 1000, 0, 0.1);
   last = now;
   const moving = settings.where === 'sim' ? playing : true;
@@ -487,6 +512,7 @@ function frame(now) {
   const scene = {
     look, pulse, zoom, state, depth, az, side: settings.side, flash, dayCurve, sunAltAt, routeProfile,
     layers: world.layers(), sky: world.sky, land: world.land, worldError: world.error,
+    arc: deska.arc, saver: saverOn(),
     scan: sound.scan(), fov: view.fov, cities: depth > 0.4 ? view.far?.cities : null, glints
   };
   view.render(scene, dt);
@@ -591,4 +617,4 @@ requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 // Pro ladění a automatické zkoušky
-window.__kzo = { dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };
+window.__kzo = { saver, saverOn, dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };

@@ -55,6 +55,10 @@ Styl se mění až po chvíli, kdy změna vydrží, a oba se přes sebe prolnou.
 
 Se zhasnutým displejem hraje dál. Poloha z GPS se ale v tu chvíli nemusí obnovovat, to záleží na telefonu.
 
+### Oblouk skladby a ladění obrazu
+
+Deska dýchá v obloucích po deseti minutách (`src/deska/arc.js`): tichý nástup, vrchol s bicími a ozdobami, rozpuštění. Podklad (dron, sub, teplé plochy) zní stále, melodické hlasy se v tichu prořeďují a bicí se přidávají s rostoucí silou; členitý obzor a tunel sílu zvedají. Podle síly hudby se ladí i obraz (`View.drawGrade`): chladno a zrnitě v tichu, teplo a záře Slunce na vrcholu. Úsporný obraz (Nastavení → Obraz) ladění vypne; v režimu Automaticky se zapne sám, když se obraz kreslí pomaleji než asi 33 snímků za sekundu nebo když baterie klesne pod 20 % (kde prohlížeč údaj o baterii dává; iPhone ho nedává).
+
 ### Jen krajina
 
 Čtecí linka pomalu přejíždí obzor a hraje ho: výška hřebene určuje tón, vzdálenost hlasitost a barvu, poloha stereo. K tomu vítr a déšť podle počasí, rytmus kolejí podle rychlosti, ve hloubce tlumený prostor a města z druhé strany Země.
