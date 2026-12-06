@@ -32,6 +32,10 @@ Vodorovným tažením nebo šipkami ← → se rozhlížíte. `Mezerník` zastav
 
 Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, vpřed, na nejvyšší hřeben, shora, řez i průhled. Střihy padají na takt Desky a každý styl má vlastní sadu záběrů, světlo a pohyb. Zvláštní záběr dostane blížící se tunel, rozvodí a nízké slunce. Dotek, klávesa nebo kolečko obraz hned vrátí do ruky. V režimu *Podle GPS* režie při delším stání nezasahuje, obraz zůstává v klidu. Vypíná se v *Nastavení → Obraz*; při zapnutém omezení pohybu v systému se kamera nehýbe a záběry se jen prolínají.
 
+## Dokument: pilotní díl
+
+Volitelné vyprávění o trati Olomouc – Praha (Nastavení → Dokument). Hlas telefonu čte věty a titulky je ukazují; hudba při mluvení ustoupí. Scénář je v `src/dil.js` a říká jen to, co aplikace zná nebo spočítala: délku trati a zastávky, rychlost a čas do cíle, tunely z dat trasy, rozvodí u Třebovice, výšku nejvyššího hřebene nad obzorem, polohu a výšku Slunce, počasí a místo na opačné straně Země. Hlas dodává systém (`speechSynthesis`, nic se nestahuje); bez českého hlasu zůstanou titulky. Řídí se polohou na trati, takže funguje ve vlaku podle GPS i při jízdě nanečisto.
+
 ## Zvuk
 
 V nastavení jsou tři volby: **Deska**, **Jen krajina** a **Ticho**.

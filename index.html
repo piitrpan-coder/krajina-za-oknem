@@ -34,6 +34,7 @@
   </div>
 
   <div id="caption" aria-live="polite"></div>
+  <p id="subs" aria-live="polite"></p>
 
   <aside id="sheet" hidden>
     <div class="sheet-head"><h2>Nastavení</h2><button type="button" id="btn-close" aria-label="Zavřít">✕</button></div>
@@ -91,6 +92,17 @@
       <legend>Obraz</legend>
       <label class="check"><input type="checkbox" id="chk-cinema"> Režie: obraz sám střídá záběry</label>
       <p class="hint">Ujme se ho po 20 sekundách bez dotyku, dotykem ho kdykoli převezmete. Stojíte-li v režimu Podle GPS, zůstane v klidu.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Dokument</legend>
+      <label class="check"><input type="checkbox" id="chk-dil"> Pilotní díl: vyprávění o trati Olomouc – Praha</label>
+      <p class="hint">Hlas telefonu a titulky; říká jen to, co aplikace změřila nebo spočítala. Hraje na trati Olomouc – Praha, ve vlaku podle GPS, nebo při jízdě nanečisto (zvolte tuto trať).</p>
+      <div class="stack" id="dil-tools">
+        <button type="button" id="btn-voice">Vyzkoušet hlas</button>
+        <button type="button" id="btn-dil-reset">Začít díl znovu</button>
+        <p class="hint" id="lbl-voice"></p>
+      </div>
     </fieldset>
 
     <fieldset>

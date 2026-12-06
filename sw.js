@@ -1,10 +1,10 @@
 // Kostra aplikace pro cestu bez signálu. Výškové dlaždice má vlastní mezipaměť 'kzo2-tiles' (worker).
-const CACHE = 'kzo-shell-12';
+const CACHE = 'kzo-shell-13';
 
 const SHELL = [
   './', './index.html', './style.css', './manifest.json',
   './core/bus.js', './core/sun.js', './core/routes.js', './core/telemetry.js',
-  './src/main.js', './src/view.js', './src/sound.js', './src/world.js', './src/geo.js', './src/terrain-worker.js', './src/cinema.js',
+  './src/main.js', './src/view.js', './src/sound.js', './src/world.js', './src/geo.js', './src/terrain-worker.js', './src/cinema.js', './src/dil.js', './src/narrator.js',
   './src/deska/endless.js', './src/deska/composer.js', './src/deska/journey.js', './src/deska/live.js', './src/deska/instruments.js',
   './assets/land.geojson',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'

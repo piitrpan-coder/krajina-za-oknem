@@ -3,8 +3,10 @@ import { World } from './world.js';
 import { View, DEPTHS, depthForPitch } from './view.js';
 import { Sound } from './sound.js';
 import { EndlessPlayer, liveData, wishLive } from './deska/endless.js';
-import { Cinema, newLook, blendLook, WAIT, SHED_M } from './cinema.js';
-import { clamp, wrap, norm, distanceKm } from './geo.js';
+import { Cinema, newLook, blendLook, WAIT, SHED_M, peakAz } from './cinema.js';
+import { Dil } from './dil.js';
+import { Narrator } from './narrator.js';
+import { clamp, wrap, norm, distanceKm, ringSample, exitPoint } from './geo.js';
 
 const KZO = window.KZO;
 const $ = id => document.getElementById(id);
@@ -16,7 +18,7 @@ KZO.PLACES.push(
   { id: 'zermatt', name: 'Zermatt', lat: 46.0207, lon: 7.7491, region: 'ch', terrain: 'mountains', elevationM: 1608 }
 );
 
-const defaults = { where: 'gps', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, sound: true, audio: 'deska', rhythm: 2, cinema: true };
+const defaults = { where: 'gps', placeId: 'olomouc', routeId: 'olomouc-praha', side: -1, scale: 1, volume: 70, melody: true, weather: 'auto', custom: null, sound: true, audio: 'deska', rhythm: 2, cinema: true, dil: false };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch {}
 settings.where = 'gps'; // aplikace vždy začíná podle skutečné polohy; jízdu nanečisto i místa volí nastavení
@@ -36,6 +38,22 @@ const sound = new Sound();
 const deska = new EndlessPlayer(conditions);
 deska.rhythm = settings.rhythm;
 deska.volume = settings.volume / 100;
+
+const dil = new Dil();
+let subsTimer = 0;
+const narrator = new Narrator({
+  onStart: text => {
+    const el = $('subs');
+    el.textContent = text; el.classList.add('show');
+    clearTimeout(subsTimer);
+    deska.duck(true);
+  },
+  onEnd: () => {
+    deska.duck(false);
+    clearTimeout(subsTimer);
+    subsTimer = setTimeout(() => $('subs').classList.remove('show'), 1500);
+  }
+});
 
 const cinema = new Cinema({ still: matchMedia('(prefers-reduced-motion: reduce)').matches });
 const look = newLook();
@@ -157,6 +175,9 @@ function syncUi() {
   mark('seg-rhythm', 'rhythm', settings.rhythm);
   document.querySelectorAll('[data-sound]').forEach(e => (e.hidden = e.dataset.sound !== settings.audio));
   $('chk-cinema').checked = settings.cinema;
+  $('chk-dil').checked = settings.dil;
+  $('dil-tools').hidden = !settings.dil;
+  $('lbl-voice').textContent = narrator.hasVoice ? `Hlas: ${narrator.voiceName}` : 'Český hlas v tomto zařízení není, ukážou se jen titulky.';
   $('btn-sound').classList.toggle('on', audible());
   $('btn-sound').textContent = audible() ? 'Zvuk zapnutý' : 'Zvuk vypnutý';
   $('btn-compass').classList.toggle('on', !!compass);
@@ -201,6 +222,14 @@ document.querySelectorAll('#seg-audio button').forEach(b => (b.onclick = async (
 document.querySelectorAll('#seg-rhythm button').forEach(b => (b.onclick = () => { settings.rhythm = Number(b.dataset.rhythm); save(); deska.setRhythm(settings.rhythm); syncUi(); }));
 $('btn-new').onclick = () => { refresh(); deska.start(); syncUi(); };
 $('chk-cinema').onchange = e => { settings.cinema = e.target.checked; save(); };
+$('chk-dil').onchange = e => {
+  settings.dil = e.target.checked;
+  if (settings.dil) narrator.prime(); else { narrator.stop(); $('subs').classList.remove('show'); }
+  dil.reset();
+  save(); syncUi();
+};
+$('btn-voice').onclick = () => { narrator.stop(); narrator.say('Tohle je hlas telefonu. Takhle bude vyprávět první díl.'); };
+$('btn-dil-reset').onclick = () => { narrator.stop(); dil.reset(); };
 $('chk-melody').onchange = e => { settings.melody = sound.melody = e.target.checked; save(); };
 $('rng-hour').oninput = e => { hourOverride = Number(e.target.value); telemetry.setTimeOverride(hourOverride); };
 $('btn-now').onclick = () => { hourOverride = null; telemetry.setTimeOverride(null); };
@@ -366,6 +395,7 @@ function unlock(e) {
   unlocked = true;
   GESTURES.forEach(n => removeEventListener(n, unlock, true));
   requestWake();
+  narrator.prime();
   // Ovládání zvuku si poradí samo, jinak by ho první dotyk hned zase vypnul
   if (!settings.sound || e.target.closest?.('#btn-sound, #seg-audio')) return;
   startAudio().then(syncUi);
@@ -465,8 +495,44 @@ function frame(now) {
   if (slow < 0.2) return;
   slow = 0;
   sound.update(scene);
+  narrate(state, scene.layers, now);
   describe(scene, waitingGps, now);
   updateMedia();
+}
+
+// --- Pilotní díl --------------------------------------------------------------
+/** Popis okamžiku pro vypravěče; jen to, co aplikace ví. */
+function episodeInput(st, layers) {
+  const route = st.route, base = baseAz(st);
+  const onRoute = !st.isStationary && (st.mode === 'sim' || route.project(st.lat, st.lon).offM < 3000);
+  let ridge = null;
+  if (layers && distanceKm(world.sky.lat, world.sky.lon, st.lat, st.lon) < 8) {
+    const peak = peakAz(layers, base);
+    ridge = { az: peak, alt: Math.max(...layers.map(l => ringSample(l, peak))) };
+  }
+  let antipode = null;
+  if (world.land) {
+    const lat = -st.lat, lon = wrap(st.lon + 180);
+    antipode = {
+      lat, lon, chord: 12742,
+      onLand: world.land.dots.some(([la, lo]) => Math.abs(la - lat) < 0.9 && Math.abs(wrap(lo - lon)) * Math.cos(lat * Math.PI / 180) < 0.9),
+      sun: sunAltAt(lat, lon, st.simDate)
+    };
+  }
+  return {
+    routeId: st.routeId, routeName: route.name.replace(/^[^:]*:\s*/, '').replace('→', '–'), points: route.points, tunnels: route.tunnels,
+    lengthM: route.lengthM, distM: st.distM, onRoute, stationary: st.isStationary, speedKmh: st.speedKmh, inTunnel: st.inTunnel,
+    sunAlt: st.sunAlt, sunAz: st.sunAz, weather: st.weather, ridge, antipode
+  };
+}
+
+let lastDil = performance.now();
+function narrate(state, layers, now) {
+  const dt = Math.min(2, (now - lastDil) / 1000);
+  lastDil = now;
+  if (!settings.dil || !settings.sound || settings.audio === 'ticho') return;
+  const line = dil.pick(dt, episodeInput(state, layers), narrator.busy);
+  if (line && narrator.say(line.text, { volume: Math.min(1, settings.volume / 70) })) dil.confirm(line);
 }
 
 function describe(scene, waitingGps, now) {
@@ -525,4 +591,4 @@ requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 // Pro ladění a automatické zkoušky
-window.__kzo = { settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };
+window.__kzo = { dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };

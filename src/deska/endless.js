@@ -149,7 +149,14 @@ export class EndlessPlayer extends LivePlayer {
 
   get style() { const id = this.playing && this.director.styleAt(this.position); return id || null; }
   get styleName() { const id = this.style; return id ? STYLES[id].name : ''; }
-  get target() { return LEVEL * (this.volume / 0.7); }
+  get target() { return LEVEL * (this.volume / 0.7) * (this.ducked ? 0.4 : 1); }
+
+  /** Při mluveném slově hudba ustoupí. */
+  duck(on) {
+    if (on === !!this.ducked) return;
+    this.ducked = on;
+    if (this.playing) this.fadeLevel(this.target, on ? 0.5 : 1.5);
+  }
 
   open() {
     if (this.ctx) return;
