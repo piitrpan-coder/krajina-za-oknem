@@ -15,6 +15,7 @@ const RUN = 4;     // po tolika úsecích stejného stylu přijde nový nápad
 const SETTLE = 6;  // s, po které musí změna vydržet
 const MATURE = 20; // s, dřív styl nepřerušíme
 const WET = ['rain', 'storm'];
+export const TRAIL = 36; // s, jak dlouho po zazvonění tónu zůstává jeho stopa v obraze
 
 /** Který styl si žádají okamžité podmínky. */
 export function wishLive(c, rhythm, current) {

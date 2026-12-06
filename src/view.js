@@ -19,6 +19,8 @@ export function depthForPitch(p) {
   return lo;
 }
 
+const TRAIL_VOICES = new Set(['glass', 'seq', 'lead', 'signal', 'strike', 'choir', 'grain']);
+const TRAIL_SECONDS = 36;
 const hash = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
 const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
@@ -326,7 +328,7 @@ export class View {
       }
     }
     if (s.scan !== null && s.layers) this.drawScan(s, alpha);
-    if (s.glints?.length && s.layers) this.drawGlints(s, alpha);
+    if (s.glints?.length && s.layers) { this.drawGlints(s, alpha); if (!s.saver) this.drawTrails(s, alpha); }
     if (s.flash > 0) { g.fillStyle = `rgba(220,230,255,${s.flash * 0.22})`; g.fillRect(0, 0, W, H); }
   }
 
@@ -646,6 +648,7 @@ export class View {
     if (s.depth > 0.2 || s.depth < -0.2) return;
     const g = this.g, ex = mix(this.ex, 1, smooth(0.05, 0.5, Math.max(0, s.depth)));
     for (const n of s.glints) {
+      if (n.age > 2.5) continue;
       if (n.inst === 'kick' || n.inst === 'hat' || n.inst === 'sub' || n.inst === 'swell') continue;
       const az = this.az + (n.pan * 0.4 + ((n.midi % 12) / 12 - 0.5) * 0.3) * this.fov;
       const p = this.project(az, Math.max(...s.layers.map(l => ringSample(l, az))) * ex);
@@ -658,6 +661,52 @@ export class View {
         g.strokeStyle = `rgba(255,238,200,${a * 0.7})`; g.lineWidth = 1;
         g.beginPath(); g.arc(p[0], p[1], 5 + n.age * 26, 0, Math.PI * 2); g.stroke();
       }
+    }
+  }
+
+  /**
+   * Stopa tónů: tón zanechá na hřebeni značku, která zůstane na svém místě krajiny a pomalu se vzdaluje
+   * po vrstvách k obzoru, až zmizí. Obraz tak ukazuje, co se hrálo před chvílí.
+   */
+  drawTrails(s, alpha) {
+    if (s.depth > 0.2 || s.depth < -0.2) return;
+    const g = this.g, layers = s.layers, ex = mix(this.ex, 1, smooth(0.05, 0.5, Math.max(0, s.depth)));
+    const fade = (1 - Math.abs(s.depth) * 5) * alpha;
+    this.marks ||= new Map();
+    const live = [];
+    for (const n of s.glints) {
+      if (!TRAIL_VOICES.has(n.inst)) continue;
+      const key = `${n.at}|${n.midi}|${n.inst}`;
+      let mark = this.marks.get(key);
+      if (!mark) {
+        // Značku zachytíme, jakmile tón zazní; co vidíme poprvé pozdě, se nekreslí
+        if (n.age > 1.5) continue;
+        const az = this.az + (n.pan * 0.4 + ((n.midi % 12) / 12 - 0.5) * 0.3) * this.fov;
+        // Výšky hřebene po vrstvách se zjistí jednou; značka pak jen putuje po nich
+        const heights = layers.map(l => ringSample(l, az));
+        mark = { az, heights, top: Math.max(...heights) };
+        this.marks.set(key, mark);
+      }
+      live.push([mark, n]);
+    }
+    if (this.marks.size > live.length + 40) {
+      const keep = new Set(live.map(([, n]) => `${n.at}|${n.midi}|${n.inst}`));
+      for (const k of this.marks.keys()) if (!keep.has(k)) this.marks.delete(k);
+    }
+    const pos = (m, age) => {
+      const u = clamp(age / TRAIL_SECONDS), f = u * (m.heights.length - 1), i = Math.min(m.heights.length - 2, Math.floor(f));
+      return this.project(m.az, mix(m.top, mix(m.heights[i], m.heights[i + 1], f - i), smooth(0, 0.15, u)) * ex);
+    };
+    g.lineWidth = 1; g.lineCap = 'round';
+    for (const [m, n] of live.slice(-48)) {
+      const u = clamp(n.age / TRAIL_SECONDS);
+      const a = n.vel * (1 - u) ** 1.6 * smooth(0.3, 1.2, n.age) * fade;
+      if (a < 0.015) continue;
+      const p = pos(m, n.age), q = pos(m, Math.max(0, n.age - 1.6));
+      if (!p) continue;
+      const rgb3 = `${Math.round(mix(255, 150, u))},${Math.round(mix(244, 190, u))},${Math.round(mix(214, 255, u))}`;
+      if (q) { g.strokeStyle = `rgba(${rgb3},${a * 0.5})`; g.beginPath(); g.moveTo(q[0], q[1]); g.lineTo(p[0], p[1]); g.stroke(); }
+      this.disc(p[0], p[1], mix(2.4, 0.8, u) * (0.6 + n.vel), `rgba(${rgb3},${a})`);
     }
   }
 

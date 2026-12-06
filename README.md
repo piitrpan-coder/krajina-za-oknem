@@ -57,7 +57,7 @@ Se zhasnutým displejem hraje dál. Poloha z GPS se ale v tu chvíli nemusí obn
 
 ### Oblouk skladby a ladění obrazu
 
-Deska dýchá v obloucích po deseti minutách (`src/deska/arc.js`): tichý nástup, vrchol s bicími a ozdobami, rozpuštění. Podklad (dron, sub, teplé plochy) zní stále, melodické hlasy se v tichu prořeďují a bicí se přidávají s rostoucí silou; členitý obzor a tunel sílu zvedají. Podle síly hudby se ladí i obraz (`View.drawGrade`): chladno a zrnitě v tichu, teplo a záře Slunce na vrcholu. Úsporný obraz (Nastavení → Obraz) ladění vypne; v režimu Automaticky se zapne sám, když se obraz kreslí pomaleji než asi 33 snímků za sekundu nebo když baterie klesne pod 20 % (kde prohlížeč údaj o baterii dává; iPhone ho nedává).
+Deska dýchá v obloucích po deseti minutách (`src/deska/arc.js`): tichý nástup, vrchol s bicími a ozdobami, rozpuštění. Podklad (dron, sub, teplé plochy) zní stále, melodické hlasy se v tichu prořeďují a bicí se přidávají s rostoucí silou; členitý obzor a tunel sílu zvedají. Podle síly hudby se ladí i obraz (`View.drawGrade`): chladno a zrnitě v tichu, teplo a záře Slunce na vrcholu. Každý melodický tón zanechá na hřebeni stopu, která zůstane na místě krajiny a asi 36 s se vzdaluje po vrstvách k obzoru, takže obraz ukazuje, co se hrálo před chvílí. Úsporný obraz (Nastavení → Obraz) ladění i stopy vypne; v režimu Automaticky se zapne sám, když se obraz kreslí pomaleji než asi 33 snímků za sekundu nebo když baterie klesne pod 20 % (kde prohlížeč údaj o baterii dává; iPhone ho nedává).
 
 ### Jen krajina
 

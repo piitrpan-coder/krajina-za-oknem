@@ -2,7 +2,7 @@
 import { World } from './world.js';
 import { View, DEPTHS, depthForPitch } from './view.js';
 import { Sound } from './sound.js';
-import { EndlessPlayer, liveData, wishLive } from './deska/endless.js';
+import { EndlessPlayer, liveData, wishLive, TRAIL } from './deska/endless.js';
 import { Cinema, newLook, blendLook, WAIT, SHED_M, peakAz } from './cinema.js';
 import { Dil } from './dil.js';
 import { Narrator } from './narrator.js';
@@ -514,7 +514,7 @@ function frame(now) {
     if (onRoute) routeProfile = world.routeProfile(state.route);
   }
 
-  const glints = deska.sounding();
+  const glints = deska.sounding(saverOn() ? 2.5 : TRAIL);
   const pulse = glints.reduce((p, n) => (n.inst === 'kick' ? Math.max(p, Math.exp(-n.age * 7)) : p), 0);
   const scene = {
     look, pulse, zoom, state, depth, az, side: settings.side, flash, dayCurve, sunAltAt, routeProfile,
