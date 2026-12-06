@@ -622,6 +622,10 @@ playing = query.get('paused') !== '1';
 syncUi();
 requestAnimationFrame(frame);
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // Pro hledání chyb: která verze se skutečně načetla
+  caches.keys().then(keys => ($('version').textContent = `Verze ${keys.find(k => k.startsWith('kzo-shell-'))?.replace('kzo-shell-', '') ?? '?'}`)).catch(() => {});
+}
 // Pro ladění a automatické zkoušky
 window.__kzo = { saver, saverOn, dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };

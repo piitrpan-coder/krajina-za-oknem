@@ -1,5 +1,5 @@
 // Kostra aplikace pro cestu bez signálu. Výškové dlaždice má vlastní mezipaměť 'kzo2-tiles' (worker).
-const CACHE = 'kzo-shell-14';
+const CACHE = 'kzo-shell-15';
 
 const SHELL = [
   './', './index.html', './style.css', './manifest.json',
@@ -32,7 +32,7 @@ self.addEventListener('fetch', event => {
 // Síť má přednost, ale slabý signál ve vlaku nesmí blokovat uloženou kopii.
 async function respond(event, req) {
   const cache = await caches.open(CACHE);
-  const network = fetch(req).then(async res => {
+  const network = fetch(req, { cache: 'no-cache' }).then(async res => {
     if (res.status === 200 && res.type === 'basic') await cache.put(req, res.clone());
     return res;
   });
