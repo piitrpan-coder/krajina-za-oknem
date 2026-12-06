@@ -29,9 +29,19 @@
   <div id="dock" class="chrome">
     <button type="button" id="btn-play">❚❚ Stát</button>
     <button type="button" id="btn-sound">Zvuk</button>
+    <button type="button" id="btn-break">Přestávka</button>
     <button type="button" id="btn-card">Pohlednice</button>
     <button type="button" id="btn-menu" aria-expanded="false" aria-controls="sheet">Nastavení</button>
   </div>
+
+  <section id="break" hidden aria-label="Přestávka">
+    <header>
+      <button type="button" id="break-back" hidden aria-label="Zpět na výběr">←</button>
+      <h2 id="break-title">Přestávka</h2>
+      <button type="button" id="break-done">Hotovo</button>
+    </header>
+    <div id="break-body"></div>
+  </section>
 
   <div id="caption" aria-live="polite"></div>
   <p id="subs" aria-live="polite"></p>

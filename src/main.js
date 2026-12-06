@@ -5,6 +5,7 @@ import { Sound } from './sound.js';
 import { EndlessPlayer, liveData, wishLive, TRAIL } from './deska/endless.js';
 import { Cinema, newLook, blendLook, WAIT, SHED_M, peakAz } from './cinema.js';
 import { Dil } from './dil.js';
+import { initBreak } from './prestavka/index.js';
 import { Narrator } from './narrator.js';
 import { clamp, wrap, norm, distanceKm, ringSample, exitPoint } from './geo.js';
 
@@ -57,7 +58,7 @@ const narrator = new Narrator({
 
 const cinema = new Cinema({ still: matchMedia('(prefers-reduced-motion: reduce)').matches });
 const look = newLook();
-let demo = false, latest = null, lastControl = performance.now(), directing = false, zoom = 1, ownBeat = 0;
+let breakOpen = false, demo = false, latest = null, lastControl = performance.now(), directing = false, zoom = 1, ownBeat = 0;
 let depth = 0, depthTarget = 0, az = null, userAz = 0, placeAz = 180;
 let playing = true, hourOverride = null, compass = null, flash = 0, notice = '', noticeUntil = 0;
 
@@ -522,7 +523,7 @@ function frame(now) {
     arc: deska.arc, saver: saverOn(),
     scan: sound.scan(), fov: view.fov, cities: depth > 0.4 ? view.far?.cities : null, glints
   };
-  view.render(scene, dt);
+  if (!breakOpen) view.render(scene, dt); // při přestávce se krajina nekreslí, šetří se baterie
 
   slow += dt;
   if (slow < 0.2) return;
@@ -532,6 +533,9 @@ function frame(now) {
   describe(scene, waitingGps, now);
   updateMedia();
 }
+
+// --- Přestávka ---------------------------------------------------------------
+const prestavka = initBreak({ deska, say, onToggle: open => { breakOpen = open; if (!open) view.resize(); } });
 
 // --- Pilotní díl --------------------------------------------------------------
 /** Popis okamžiku pro vypravěče; jen to, co aplikace ví. */
@@ -628,4 +632,4 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   caches.keys().then(keys => ($('version').textContent = `Verze ${keys.find(k => k.startsWith('kzo-shell-'))?.replace('kzo-shell-', '') ?? '?'}`)).catch(() => {});
 }
 // Pro ladění a automatické zkoušky
-window.__kzo = { saver, saverOn, dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };
+window.__kzo = { prestavka, saver, saverOn, dil, narrator, settings, telemetry, world, view, sound, deska, cinema, look, conditions, setDepth, change, get depth() { return depth; } };
