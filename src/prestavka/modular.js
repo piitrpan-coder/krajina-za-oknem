@@ -125,7 +125,7 @@ export default {
         return box;
       }));
       const name = id => LABEL[modules.find(m => m.id === id).type];
-      cables.replaceChildren(h('strong', {}, 'Zapojení: '), wires.length ? wires.map((w, i) => h('button', { type: 'button', onclick: () => { wires.splice(i, 1); sound(false); draw(); } }, `${name(w.from)} → ${name(w.to)}${w.port === 'mod' ? ' (mod)' : ''} ✕`)) : 'zatím nic');
+      cables.replaceChildren(h('strong', {}, 'Zapojení: '), ...(wires.length ? wires.map((w, i) => h('button', { type: 'button', onclick: () => { wires.splice(i, 1); sound(false); draw(); } }, `${name(w.from)} → ${name(w.to)}${w.port === 'mod' ? ' (mod)' : ''} ✕`)) : ['zatím nic']));
     }
 
     function link(m, port) {

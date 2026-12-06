@@ -36,6 +36,17 @@ Po 20 sekundách bez dotyku začne obraz sám skládat záběry: pohled z okna, 
 
 Volitelné vyprávění o trati Olomouc – Praha (Nastavení → Dokument). Hlas telefonu čte věty a titulky je ukazují; hudba při mluvení ustoupí. Scénář je v `src/dil.js` a říká jen to, co aplikace zná nebo spočítala: délku trati a zastávky, rychlost a čas do cíle, tunely z dat trasy, rozvodí u Třebovice, výšku nejvyššího hřebene nad obzorem, polohu a výšku Slunce, počasí a místo na opačné straně Země. Hlas dodává systém (`speechSynthesis`, nic se nestahuje); bez českého hlasu zůstanou titulky. Řídí se polohou na trati, takže funguje ve vlaku podle GPS i při jízdě nanečisto.
 
+## Přestávka
+
+Tlačítko **Přestávka** v liště otevře nabídku patnácti krátkých aktivit, které odvedou pozornost od okna i od cesty. Krajina se při nich nekreslí (šetří baterii), Deska hraje dál a po zavření se vše vrátí. Skoro vše funguje bez sítě.
+
+- Prozkoumat: Jiné světy (vymyšlené planety z čísla), Dnes ve světě (jediná online část: Wikipedie, s offline zásobou), Muzeum neexistujícího, Evoluce v kapce.
+- Hrát si: Příběhová hra (sci-fi s několika konci, hudba sleduje náladu), Laboratoř (dotykový nástroj), Modulár (zapojte syntezátor podle zadání), Kolonie (pomalá hra, běží i bez vás).
+- Přemýšlet: Případy (logické, vždy s jediným řešením), Fermiho odhady, Spojení a Slovní loviště (obojí s denní hádankou z data).
+- Rychle: Blokovka, která komponuje, Rytmus z Desky (klepání do not, které právě hrají), Rychlé kolo (90 s).
+
+Aktivity jsou samostatné moduly v `src/prestavka/` a načítají se až při otevření. Čistá logika má zkoušky v `tests/prestavka.test.mjs`. Chování na skutečném telefonu (hmat her, zvuk při zamčené obrazovce) zatím ověřeno není.
+
 ## Zvuk
 
 V nastavení jsou tři volby: **Deska**, **Jen krajina** a **Ticho**.
