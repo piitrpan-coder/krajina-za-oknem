@@ -29,10 +29,23 @@
   <div id="dock" class="chrome">
     <button type="button" id="btn-play">❚❚ Stát</button>
     <button type="button" id="btn-sound">Zvuk</button>
+    <button type="button" id="btn-radio">Rádio</button>
     <button type="button" id="btn-break">Přestávka</button>
     <button type="button" id="btn-card">Pohlednice</button>
     <button type="button" id="btn-menu" aria-expanded="false" aria-controls="sheet">Nastavení</button>
   </div>
+
+  <section id="radio" hidden aria-label="Internetové rádio">
+    <header>
+      <h2>Rádio</h2>
+      <button type="button" id="radio-stop" hidden>Zastavit</button>
+      <button type="button" id="radio-done">Hotovo</button>
+    </header>
+    <p id="radio-status" role="status"></p>
+    <input id="radio-search" type="search" placeholder="Hledat další stanice" aria-label="Hledat další stanice" autocomplete="off">
+    <div id="radio-list"></div>
+    <p class="hint">Stanice hrají z internetu (zhruba 30 až 60 MB za hodinu) a zastaví Desku. Bez signálu se aplikace vrátí k hudbě.</p>
+  </section>
 
   <section id="break" hidden aria-label="Přestávka">
     <header>

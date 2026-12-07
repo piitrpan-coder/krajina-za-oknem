@@ -98,3 +98,14 @@ test('blokovka: plná řada se maže a obsazené pole se nepřepíše', () => {
   b[3][3] = 1;
   assert.equal(fits(b, SHAPES[0], 3, 3), false);
 });
+
+import { parseStations, BUILTIN } from '../src/radio.js';
+test('rádio: bere jen https, bez duplicit a bez HLS', () => {
+  const out = parseStations([
+    { name: 'A', url_resolved: 'https://x/a.mp3', bitrate: 128 }, { name: 'a', url_resolved: 'https://x/b.mp3' },
+    { name: 'B', url_resolved: 'http://x/b.mp3' }, { name: 'C', url_resolved: 'https://x/c.m3u8' }, { name: '', url_resolved: 'https://x/d.mp3' }, { name: 'D', url: 'https://x/d.mp3' }
+  ]);
+  assert.deepEqual(out.map(s => s.name), ['A', 'D']);
+  assert.deepEqual(parseStations(null), []);
+  assert.ok(BUILTIN.every(s => s.url.startsWith('https://')));
+});

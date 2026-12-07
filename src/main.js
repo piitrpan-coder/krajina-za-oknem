@@ -6,6 +6,7 @@ import { EndlessPlayer, liveData, wishLive, TRAIL } from './deska/endless.js';
 import { Cinema, newLook, blendLook, WAIT, SHED_M, peakAz } from './cinema.js';
 import { Dil } from './dil.js';
 import { initBreak } from './prestavka/index.js';
+import { initRadio } from './radio.js';
 import { Narrator } from './narrator.js';
 import { clamp, wrap, norm, distanceKm, ringSample, exitPoint } from './geo.js';
 
@@ -88,10 +89,16 @@ function refresh(dt = 0.016) {
   latest = { state, az: az ?? want };
 }
 
-const audible = () => deska.playing || sound.running;
+const radio = initRadio({
+  onPlay: () => { deska.stop(); sound.ctx?.suspend().catch(() => {}); },
+  onStop: byUser => { if (byUser && settings.sound) startAudio().then(syncUi); },
+  onChange: () => syncUi()
+});
+const audible = () => deska.playing || sound.running || radio.playing;
 
 // Musí proběhnout přímo v obsluze dotyku, jinak telefon zvuk nepustí
 function startAudio() {
+  radio.stop(false);
   if (settings.audio === 'ticho') return stopAudio();
   if (settings.audio === 'deska') {
     sound.ctx?.suspend().catch(() => {});
@@ -107,6 +114,7 @@ function startAudio() {
 }
 
 function stopAudio() {
+  radio.stop(false);
   deska.stop();
   return sound.ctx?.suspend().catch(() => {}) ?? Promise.resolve();
 }
@@ -121,7 +129,7 @@ let mediaKey = '';
 function updateMedia() {
   const media = navigator.mediaSession;
   if (!media || typeof MediaMetadata === 'undefined') return;
-  const title = deska.playing ? `Deska: ${deska.styleName}` : sound.running ? 'Zvuk krajiny' : '';
+  const title = radio.playing ? radio.station.name : deska.playing ? `Deska: ${deska.styleName}` : sound.running ? 'Zvuk krajiny' : '';
   const place = $('title').textContent.split(' · ')[0];
   const key = `${title}|${place}`;
   if (key === mediaKey) return;
@@ -406,7 +414,7 @@ function unlock(e) {
   requestWake();
   narrator.prime();
   // Ovládání zvuku si poradí samo, jinak by ho první dotyk hned zase vypnul
-  if (!settings.sound || e.target.closest?.('#btn-sound, #seg-audio')) return;
+  if (!settings.sound || e.target.closest?.('#btn-sound, #seg-audio, #btn-radio, #radio')) return;
   startAudio().then(syncUi);
   syncUi();
 }

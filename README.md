@@ -47,6 +47,10 @@ Tlačítko **Přestávka** v liště otevře nabídku patnácti krátkých aktiv
 
 Aktivity jsou samostatné moduly v `src/prestavka/` a načítají se až při otevření. Čistá logika má zkoušky v `tests/prestavka.test.mjs`. Chování na skutečném telefonu (hmat her, zvuk při zamčené obrazovce) zatím ověřeno není.
 
+## Rádio
+
+Tlačítko **Rádio** v liště otevře výběr stanic s jazzem, ambientem a elektronikou, k tomu rakouské FM4 a švédské P3. Další stanice lze hledat v adresáři Radio Browser, oblíbené si pamatuje telefon. Stanice hraje přes `<audio>`, takže běží i při zamčené obrazovce, a Desku na tu dobu zastaví; po zastavení nebo při výpadku spojení se Deska vrátí. Spotřeba je zhruba 30 až 60 MB za hodinu. Berou se jen https streamy a rádio nejde míchat s Deskou ani s obrazem, protože cizí streamy se nedají zavést do zvukového grafu.
+
 ## Zvuk
 
 V nastavení jsou tři volby: **Deska**, **Jen krajina** a **Ticho**.

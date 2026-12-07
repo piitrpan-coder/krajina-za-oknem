@@ -39,7 +39,7 @@ body.idle #stage { cursor: none; }
 #depths { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 7px; }
 #dock {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
-  display: flex; gap: 7px; max-width: calc(100vw - 20px);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; max-width: calc(100vw - 20px);
 }
 
 #caption {
@@ -114,3 +114,21 @@ a { color: var(--accent); }
 .break-activity .choice { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 10px 13px; height: auto; min-height: 44px; }
 .break-activity input[type="range"] { flex: 1; min-width: 120px; }
 body.break-open .chrome, body.break-open #caption, body.break-open #subs { opacity: 0; pointer-events: none; }
+
+/* Rádio */
+#radio {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; max-height: 78vh; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
+  background: rgba(8, 10, 18, 0.96); overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+#radio > header { display: flex; align-items: center; gap: 10px; }
+#radio > header h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 500; }
+#radio-status { margin: 0; min-height: 1.3em; color: var(--muted); font-size: 13px; }
+#radio-search { width: 100%; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,0.05); color: inherit; font-size: 16px; }
+#radio-list { display: flex; flex-direction: column; gap: 6px; }
+#radio-list h3 { margin: 8px 0 2px; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); font-weight: 500; }
+.radio-row { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; height: auto; min-height: 44px; padding: 8px 12px; }
+.radio-row.on { border-color: var(--accent); }
+.radio-star { padding: 6px 4px 6px 14px; font-size: 18px; }
+#btn-radio.on { border-color: var(--accent); }
+body.break-open #radio { display: none; }
