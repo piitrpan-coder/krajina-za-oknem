@@ -67,7 +67,7 @@ export function initRadio({ onPlay = () => {}, onStop = () => {}, onChange = () 
 
   function refreshUi() {
     btn.classList.toggle('on', playing);
-    btn.textContent = playing ? 'Rádio ▶' : 'Rádio';
+    btn.textContent = playing ? '♪ Rádio' : 'Rádio';
     stopBtn.hidden = !playing;
     say(playing && current ? `Hraje: ${current.name}` : status.dataset.note || '');
     onChange();

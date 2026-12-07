@@ -81,10 +81,12 @@ input[type="range"] { width: 100%; height: 30px; accent-color: var(--accent); }
 a { color: var(--accent); }
 
 @media (max-width: 640px) {
-  #depths { top: auto; bottom: calc(66px + env(safe-area-inset-bottom)); right: 50%; transform: translateX(50%); flex-direction: row; gap: 4px; }
+  /* Lišta má na telefonu dva řádky po třech, hloubky sedí nad ní */
+  #dock { display: grid; grid-template-columns: repeat(3, 1fr); width: min(420px, calc(100vw - 20px)); }
+  #depths { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 104px); right: 50%; transform: translateX(50%); flex-direction: row; gap: 4px; }
   #depths button, #dock button { padding: 0 9px; font-size: 12px; white-space: nowrap; }
-  #caption { bottom: calc(128px + env(safe-area-inset-bottom)); letter-spacing: 0.14em; }
-  #subs { bottom: calc(176px + env(safe-area-inset-bottom)); }
+  #caption { bottom: calc(176px + env(safe-area-inset-bottom)); letter-spacing: 0.14em; }
+  #subs { bottom: calc(224px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { .chrome, #caption { transition: none; } }
 
